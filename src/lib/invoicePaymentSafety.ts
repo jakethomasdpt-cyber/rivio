@@ -171,11 +171,12 @@ async function reconcileCheckoutSessions(stripe: Stripe, invoice: Record<string,
 }
 
 export async function createCheckoutForLockedInvoice(pool: Pool, stripe: Stripe, invoiceId: string,
-  expected: { userId?: string; portalToken?: string; total: number; wallet?: boolean }, params: Stripe.Checkout.SessionCreateParams,
+  expected: { userId?: string; portalToken?: string; total: number; wallet?: boolean; hsa?: boolean }, params: Stripe.Checkout.SessionCreateParams,
   update: { portalToken?: string; surchargeAmount?: number } = {}) {
   return withInvoicePaymentOperation(pool, invoiceId, async (client, invoice) => {
     assertInvoiceUnpaid(invoice);
-    if (invoice.status === 'cancelled' || (expected.wallet && invoice.accept_wallet !== true)
+    if (invoice.status === 'cancelled' || (expected.hsa && invoice.accept_credit_card === false)
+      || (expected.wallet && invoice.accept_wallet !== true)
       || (expected.userId && invoice.user_id !== expected.userId)
       || (expected.portalToken && invoice.portal_token !== expected.portalToken)
       || Number(invoice.total) !== Number(expected.total)

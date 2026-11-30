@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 // Load the actual App Router handler, substituting only the DB and the external
 // checkout operation. The line items and metadata come directly from the handler.
 test('patient checkout charges the configured percentage only on the invoice balance', async (t) => {
-  const invoice = { id: 'invoice', user_id: 'clinic', total: 100, status: 'sent', accept_ach: true, accept_wallet: true };
+  const invoice = { id: 'invoice', user_id: 'clinic', total: 100, status: 'sent', accept_ach: true, accept_wallet: true, accept_credit_card: true };
   const workspace = { surcharge_enabled: true, card_surcharge_rate: 3, surcharge_label: 'Card fee' };
   const invoiceItems = [{ service: 'Therapy visit', quantity: 1, rate: 100 }];
   const sessions: Stripe.Checkout.SessionCreateParams[] = [];
@@ -43,9 +43,10 @@ test('patient checkout charges the configured percentage only on the invoice bal
   substitute('./invoicePaymentSafety.ts', {
     InvoicePaymentConflict: class extends Error {},
     async createCheckoutForLockedInvoice(
-      _pool: unknown, _stripe: unknown, _id: string, expected: { total: number }, params: Stripe.Checkout.SessionCreateParams,
+      _pool: unknown, _stripe: unknown, _id: string, expected: { total: number; hsa?: boolean }, params: Stripe.Checkout.SessionCreateParams,
     ) {
       assert.equal(expected.total, invoice.total);
+      assert.equal(expected.hsa, params.metadata?.selected_payment_method === 'hsa');
       sessions.push(params);
       const total = params.line_items!.reduce((sum, item) => sum + item.quantity! * item.price_data!.unit_amount!, 0);
       return params.ui_mode === 'elements'
@@ -76,6 +77,7 @@ test('patient checkout charges the configured percentage only on the invoice bal
     ['card', 0, 300, 10300], // Patient clears the amount.
     ['card', 1, 300, 10301],
     ['wallet', 2000, 300, 12300],
+    ['hsa', 0, 0, 10000],
     ['ach', undefined, 0, 10000],
     ['ach', 2000, 0, 12000],
     ['ach', 0, 0, 10000],
@@ -86,6 +88,14 @@ test('patient checkout charges the configured percentage only on the invoice bal
     assert.deepEqual(await response.json(), { url: 'https://example.test/checkout' });
     assert.equal(sessions.length, before + 1);
     const session = sessions[before];
+    if (method === 'hsa') {
+      assert.deepEqual(session.payment_method_types, ['card']);
+      const instructions = session.custom_text?.submit;
+      assert.ok(instructions);
+      assert.match(instructions.message, /HSA card.*eligible expenses/);
+      assert.equal(session.metadata?.selected_payment_method, 'hsa');
+      assert.equal(session.payment_intent_data?.metadata?.selected_payment_method, 'hsa');
+    }
     const items = session.line_items!;
     const fee = items.find(item => item.price_data?.product_data?.name === 'Card fee');
     assert.equal(fee?.price_data?.unit_amount ?? 0, expectedFee);
@@ -129,6 +139,10 @@ test('patient checkout charges the configured percentage only on the invoice bal
   for (const invalid of [-1, 1.5, '2000', 99_999_999]) {
     assert.equal((await checkout('card', invalid)).status, 400);
   }
+  assert.equal((await checkout('hsa', 1)).status, 400, 'optional amounts cannot be charged to HSA');
+  assert.equal((await checkout('hsa', 0, { ui_mode: 'elements' })).status, 400);
+  invoice.accept_credit_card = false;
+  assert.equal((await checkout('hsa', 0)).status, 400);
   invoice.accept_ach = false;
   assert.equal((await checkout('ach', 2000)).status, 400, 'a disabled ACH method cannot fall back to card');
   invoice.accept_wallet = false;

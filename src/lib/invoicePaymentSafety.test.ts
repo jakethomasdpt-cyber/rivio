@@ -58,6 +58,16 @@ test('cancelled checkout is rejected before Stripe creation', async () => {
   assert.ok(f.calls.some(sql => sql.includes('FOR UPDATE')));
 });
 
+test('HSA checkout rechecks card acceptance under the invoice lock', async () => {
+  const f = poolFixture({ ...invoice, accept_credit_card: false });
+  let created = false;
+  const stripe: any = { checkout: { sessions: { async create() { created = true; } } } };
+  await assert.rejects(createCheckoutForLockedInvoice(f.pool, stripe, invoice.id,
+    { total: invoice.total, hsa: true }, { payment_method_types: ['card'] }), /no longer payable/);
+  assert.equal(created, false);
+  assert.equal(f.row().veda_metadata.paymentSafetyPending, undefined);
+});
+
 test('repeated direct wallet setup reuses one session and preserves a completed checkout', async () => {
   const f = poolFixture({ ...invoice, portal_token: 'fixture-token', accept_wallet: true });
   const sessions: any[] = [];

@@ -40,7 +40,7 @@ export default function OnlinePaymentOptions({
   const cardLimitExceeded = totalCents + surchargeCents > MAX_CHECKOUT_CENTS;
   const error = additionalPaymentCents === null
     ? 'Enter a dollar amount of zero or more with up to two decimal places.'
-    : bankLimitExceeded || (!allowAch && cardLimitExceeded)
+    : bankLimitExceeded || (!allowAch && !allowCard && cardLimitExceeded)
       ? `The payment total must be ${formatCurrency(MAX_CHECKOUT_CENTS / 100)} or less.`
       : null;
   const buttonProps = {
@@ -86,6 +86,7 @@ export default function OnlinePaymentOptions({
       <fieldset disabled={!!error} className="min-w-0 space-y-3">
         {allowAch && savedMethods.length > 0 && <SavedAchPayButton {...buttonProps} savedMethods={savedMethods} />}
         {allowAch && <AchPayButton {...buttonProps} hasSurcharge={surcharge?.enabled} />}
+        {allowCard && <StripePayButton {...buttonProps} total={invoiceTotal} method="hsa" />}
         {(allowCard || allowWallet) && (
           <fieldset disabled={cardLimitExceeded} className="min-w-0 space-y-3">
             {cardLimitExceeded && !error && (

@@ -21,7 +21,8 @@ export async function POST(
   try {
     const { token: portalToken } = await params;
     const body = await request.json();
-    const { payment_method } = body; // 'card' | 'ach' | 'wallet'
+    const { payment_method } = body;
+    const useHsa = payment_method === 'hsa';
 
     const directWallet = body.ui_mode === 'elements';
     if (body.ui_mode !== undefined && (!directWallet || payment_method !== 'wallet')) {
@@ -31,6 +32,10 @@ export async function POST(
     const additionalCents = body.additional_payment_cents === undefined ? 0 : body.additional_payment_cents;
     if (!Number.isSafeInteger(additionalCents) || additionalCents < 0 || additionalCents > MAX_CHECKOUT_CENTS) {
       return NextResponse.json({ error: 'Additional payment must be a nonnegative amount in whole cents.' }, { status: 400 });
+    }
+
+    if (useHsa && additionalCents > 0) {
+      return NextResponse.json({ error: 'HSA checkout only accepts the invoice balance. Remove the optional additional payment.' }, { status: 400 });
     }
 
     const dbClient = createDatabaseClient();
@@ -65,6 +70,9 @@ export async function POST(
       );
     }
 
+    if (useHsa && invoice.accept_credit_card === false) {
+      return NextResponse.json({ error: 'HSA card payments are unavailable for this invoice.' }, { status: 400 });
+    }
     if (payment_method === 'wallet' && invoice.accept_wallet !== true) {
       return NextResponse.json({ error: 'Wallet payments are unavailable for this invoice.' }, { status: 400 });
     }
@@ -101,7 +109,6 @@ export async function POST(
     if (useAch && invoice.accept_ach !== true) {
       return NextResponse.json({ error: 'Bank transfer is unavailable for this invoice.' }, { status: 400 });
     }
-    const useCard = !useAch; // card or wallet both use 'card' type
 
     const paymentMethods: Stripe.Checkout.SessionCreateParams.PaymentMethodType[] = useAch
       ? ['us_bank_account']
@@ -110,7 +117,7 @@ export async function POST(
     const surchargeRate = Number(workspace?.card_surcharge_rate) || 0;
     const surchargeLabel = workspace?.surcharge_label || 'Processing fee';
     const balanceCents = Math.round(Number(invoice.total) * 100);
-    const surchargeCents = useCard && workspace?.surcharge_enabled !== false && surchargeRate > 0
+    const surchargeCents = !useAch && !useHsa && workspace?.surcharge_enabled !== false && surchargeRate > 0
       ? invoiceSurchargeCents(Number(invoice.total), surchargeRate) : 0;
     const surchargeAmount = surchargeCents / 100;
     if (balanceCents + surchargeCents + additionalCents > MAX_CHECKOUT_CENTS) {
@@ -200,6 +207,7 @@ export async function POST(
 
     const paymentMetadata = {
       invoice_id: invoice.id,
+      ...(useHsa ? { selected_payment_method: 'hsa' } : {}),
       portal_token: portalToken,
       surcharge_amount: String(surchargeAmount),
       additional_payment_cents: String(additionalCents),
@@ -207,6 +215,7 @@ export async function POST(
     // ── Create Stripe Checkout Session ───────────────────────────────────
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       payment_method_types: paymentMethods,
+      ...(useHsa ? { custom_text: { submit: { message: 'Please use your HSA card to pay for eligible expenses.' } } } : {}),
       mode: 'payment',
       customer: stripeCustomerId || undefined,
       line_items: stripeLineItems,
@@ -231,7 +240,7 @@ export async function POST(
     }
 
     const session = await createCheckoutForLockedInvoice(getDatabasePool(), stripe, invoice.id,
-      { portalToken, total: invoice.total, wallet: payment_method === 'wallet' }, sessionParams, { surchargeAmount });
+      { portalToken, total: invoice.total, wallet: payment_method === 'wallet', hsa: useHsa }, sessionParams, { surchargeAmount });
 
     if (directWallet && (!session.client_secret || session.amount_total !== amountCents)) {
       throw new InvoicePaymentConflict('Stripe could not confirm the reviewed wallet total. Refresh the invoice.');
