@@ -1,3 +1,4 @@
+import { getVedaInvoicePaymentOptions } from '@/lib/getVedaInvoicePaymentOptions';
 import { invoiceSurchargeCents } from '@/lib/portalPaymentAmounts';
 import { invoiceBranding, brandInvoiceItems } from '@/lib/integrationBranding';
 import { createDatabaseClient } from '@/lib/database';
@@ -134,12 +135,19 @@ export async function GET(
       }
     }
 
+    const vedaTransferOptions = invoice.veda_organization_id && !['paid', 'cancelled'].includes(invoice.status)
+      ? await getVedaInvoicePaymentOptions(invoice, dbClient).catch(() => ({ zelle: null, venmo: null }))
+      : undefined;
     return NextResponse.json({
       ...invoiceData,
+      ...(invoice.veda_organization_id ? { veda_metadata: undefined } : {}),
+      vedaTransferOptions,
       receipt,
       client: client ?? null,
       line_items: brandInvoiceItems(invoice, workspace, lineItems || []),
-      workspace: workspace,
+      workspace: invoice.veda_organization_id && workspace
+        ? { ...workspace, venmo_handle: undefined, zelle_phone: undefined }
+        : workspace,
       surcharge: {
         enabled: surchargeEnabled && surchargeRate > 0,
         rate: surchargeRate,

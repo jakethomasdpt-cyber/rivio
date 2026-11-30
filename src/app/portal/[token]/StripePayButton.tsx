@@ -53,18 +53,18 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800">
-      <div className="flex items-start gap-4">
-        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:flex sm:gap-4">
+        <div className="flex size-9 shrink-0 sm:size-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950">
           <svg className="h-5 w-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
           </svg>
         </div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="font-semibold text-slate-900 dark:text-slate-100">Credit / Debit Card</p>
             {hasSurcharge && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
                 +{surcharge.rate}% fee
               </span>
             )}
@@ -84,7 +84,7 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
         <button
           onClick={handlePay}
           disabled={loading}
-          className="flex-shrink-0 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-500"
+          className="col-span-full inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-500"
         >
           {loading ? (
             <>

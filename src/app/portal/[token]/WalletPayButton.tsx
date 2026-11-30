@@ -157,19 +157,19 @@ export default function WalletPayButton({ portalToken, total, additionalPaymentC
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800">
-      <div className="flex flex-wrap items-start gap-4">
-        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-slate-900 dark:bg-slate-100">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:flex sm:flex-wrap sm:gap-4">
+        <div className="flex size-9 shrink-0 sm:size-11 items-center justify-center rounded-xl bg-slate-900 dark:bg-slate-100">
           {/* Apple Pay / Google Pay icon — generic wallet */}
           <svg className="h-5 w-5 text-white dark:text-slate-900" fill="currentColor" viewBox="0 0 24 24">
             <path d="M20 4H4c-1.11 0-2 .89-2 2v12c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z" />
           </svg>
         </div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="font-semibold text-slate-900 dark:text-slate-100">{nativeState === 'ready' ? 'Apple Pay' : 'Apple Pay / Google Pay'}</p>
             {hasSurcharge && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
                 +{surcharge.rate}% fee
               </span>
             )}
@@ -188,13 +188,13 @@ export default function WalletPayButton({ portalToken, total, additionalPaymentC
           )}
         </div>
         <div inert={processing || nativeState !== 'ready'} aria-hidden={nativeState !== 'ready'} ref={mountRef}
-          className={nativeState === 'ready' ? 'min-w-36 flex-1' : 'pointer-events-none absolute w-40 opacity-0'} />
-        {nativeState === 'loading' && <span role="status" className="text-sm text-slate-500">Loading wallet…</span>}
+          className={nativeState === 'ready' ? 'col-span-full min-w-0 sm:min-w-36 sm:flex-1' : 'pointer-events-none absolute w-40 opacity-0'} />
+        {nativeState === 'loading' && <span role="status" className="col-span-full text-sm text-slate-500">Loading wallet…</span>}
         {nativeState === 'unavailable' && <button
           type="button"
           onClick={handlePay}
           disabled={loading}
-          className="flex-shrink-0 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-slate-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
+          className="col-span-full inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-slate-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
         >
           {loading ? (
             <>

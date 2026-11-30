@@ -43,18 +43,18 @@ export default function AchPayButton({ portalToken, total, additionalPaymentCent
   }
 
   return (
-    <div className="rounded-xl border-2 border-emerald-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md dark:border-emerald-800 dark:bg-slate-800">
-      <div className="flex items-start gap-4">
-        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950">
+    <div className="rounded-xl border-2 border-emerald-200 bg-white p-4 shadow-sm sm:p-5 transition-shadow hover:shadow-md dark:border-emerald-800 dark:bg-slate-800">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:flex sm:gap-4">
+        <div className="flex size-9 shrink-0 sm:size-11 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950">
           <svg className="h-5 w-5 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 14v3m4-3v3m4-3v3M3 21h18M3 10h18M3 7l9-4 9 4M4 10h16v11H4V10z" />
           </svg>
         </div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="font-semibold text-slate-900 dark:text-slate-100">Bank Transfer (ACH)</p>
             {hasSurcharge && (
-              <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
                 No fee
               </span>
             )}
@@ -74,7 +74,7 @@ export default function AchPayButton({ portalToken, total, additionalPaymentCent
         <button
           onClick={handlePay}
           disabled={loading}
-          className="flex-shrink-0 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+          className="col-span-full inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? (
             <>

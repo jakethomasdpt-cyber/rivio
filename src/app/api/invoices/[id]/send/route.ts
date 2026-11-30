@@ -1,3 +1,5 @@
+import { getVedaInvoicePaymentOptions } from '@/lib/getVedaInvoicePaymentOptions';
+import { vedaTransferEmailHtml, type VedaTransferOptions } from '@/lib/vedaInvoicePaymentOptions';
 import { invoiceBranding, brandInvoiceItems } from '@/lib/integrationBranding';
 import { createAuthServerClient } from '@/lib/auth-server';
 import { createDatabaseClient } from '@/lib/database';
@@ -38,7 +40,8 @@ function generateInvoiceEmailHTML(
   client: any,
   lineItems: any[],
   portalToken: string,
-  workspace: any
+  workspace: any,
+  transfers: VedaTransferOptions | null
 ): string {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   const portalUrl = `${appUrl}/portal/${portalToken}`;
@@ -88,7 +91,11 @@ function generateInvoiceEmailHTML(
       </td>
     </tr>`);
 
-  if (venmoHandle) {
+  if (transfers) {
+    const instructions = vedaTransferEmailHtml(transfers, invoice.invoice_number, escapeHtml);
+    if (instructions) paymentButtons.push(`<tr><td>${instructions}</td></tr>`);
+  }
+  if (!invoice.veda_organization_id && venmoHandle) {
     paymentButtons.push(`
     <tr>
       <td align="center" style="padding-bottom: 12px;">
@@ -102,7 +109,7 @@ function generateInvoiceEmailHTML(
     </tr>`);
   }
 
-  if (zelleContact) {
+  if (!invoice.veda_organization_id && zelleContact) {
     paymentButtons.push(`
     <tr>
       <td align="center" style="padding-bottom: 8px;">
@@ -380,7 +387,8 @@ export async function POST(
       invoice.clients,
       brandInvoiceItems(invoice, workspace, lineItems || []),
       portalToken,
-      workspace
+      workspace,
+      invoice.veda_organization_id ? await getVedaInvoicePaymentOptions(invoice, dbClient) : null
     );
 
     // Send email via Resend

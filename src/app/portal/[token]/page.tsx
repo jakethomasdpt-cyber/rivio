@@ -1,3 +1,4 @@
+import type { VedaTransferOptions } from '@/lib/vedaInvoicePaymentOptions';
 import type { Metadata } from 'next';
 import { cache } from 'react';
 import type { CheckoutReceipt } from '@/lib/checkoutReceipt';
@@ -13,7 +14,7 @@ type PageProps = {
   searchParams: Promise<{ payment?: string }>;
 };
 
-const fetchInvoice = cache(async (token: string): Promise<(Invoice & { receipt?: CheckoutReceipt | null }) | null> => {
+const fetchInvoice = cache(async (token: string): Promise<(Invoice & { vedaTransferOptions?: VedaTransferOptions; receipt?: CheckoutReceipt | null }) | null> => {
   try {
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
     const res = await fetch(`${baseUrl}/api/portal/${encodeURIComponent(token)}`, {
@@ -139,23 +140,25 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
   const brandColor = /^#[0-9A-Fa-f]{6}$/.test(workspace?.brand_color || '')
     ? workspace!.brand_color!
     : '#2563eb';
-  const venmoHandle = workspace?.venmo_handle || '';
-  const zelleContact = workspace?.zelle_phone || '';
+  const vedaTransfers = invoice.vedaTransferOptions;
+  const venmoHandle = !invoice.veda_organization_id && invoice.accept_venmo !== false ? workspace?.venmo_handle : null;
+  const zelleContact = invoice.veda_organization_id ? vedaTransfers?.zelle?.recipient
+    : invoice.accept_zelle !== false ? workspace?.zelle_phone : null;
   const businessEmail = isPhysicalTherapy365Workspace(businessName) || businessName.trim().toLowerCase() === 'pt365'
     ? 'jake@physicaltherapy365.com'
     : workspace?.email || '';
   const businessWebsite = workspace?.website || '';
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 px-6 py-12 dark:from-slate-950 dark:to-slate-900">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 px-3 py-6 [overflow-wrap:anywhere] sm:px-6 sm:py-12 dark:from-slate-950 dark:to-slate-900">
       <div className="mx-auto max-w-2xl">
         {/* Header Logo */}
-        <div className="mb-12 text-center">
+        <div className="mb-6 text-center sm:mb-12">
           <div
-            className="inline-flex items-center justify-center rounded-lg px-4 py-2"
+            className="inline-flex max-w-full items-center justify-center rounded-lg px-4 py-2"
             style={{ backgroundColor: brandColor }}
           >
-            <span className="text-2xl font-bold text-white">{businessName}</span>
+            <span className="text-xl font-bold text-white sm:text-2xl">{businessName}</span>
           </div>
         </div>
 
@@ -182,11 +185,11 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
           )}
 
           {/* Invoice Header */}
-          <div className="border-b border-slate-200 px-8 py-8 dark:border-slate-800">
-            <div className="flex items-center justify-between">
+          <div className="border-b border-slate-200 px-4 py-5 sm:px-8 sm:py-8 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
               <div>
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  Invoice from {businessName}
+                  Invoice<span className="hidden sm:inline"> from {businessName}</span>
                 </h1>
               </div>
               <div className={`rounded-lg px-4 py-2 text-sm font-semibold ${getStatusBadgeColor(invoice.status)}`}>
@@ -197,7 +200,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
 
           {/* Overdue Alert */}
           {invoice.status === 'overdue' && (
-            <div className="border-b border-red-200 bg-red-50 px-8 py-4 dark:border-red-900 dark:bg-red-950">
+            <div className="border-b border-red-200 bg-red-50 px-4 py-4 sm:px-8 dark:border-red-900 dark:bg-red-950">
               <div className="flex gap-3">
                 <svg className="h-5 w-5 flex-shrink-0 text-red-600 dark:text-red-400" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
@@ -213,13 +216,13 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
           )}
 
           {/* Invoice Details Grid */}
-          <div className="border-b border-slate-200 px-8 py-8 dark:border-slate-800">
-            <div className="grid grid-cols-3 gap-8">
-              <div>
+          <div className="border-b border-slate-200 px-4 py-5 sm:px-8 sm:py-8 dark:border-slate-800">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-8">
+              <div className="col-span-2 sm:col-span-1">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Invoice Number
                 </p>
-                <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                <p className="mt-1 text-base font-semibold sm:mt-2 sm:text-lg text-slate-900 dark:text-slate-100">
                   {invoice.invoice_number}
                 </p>
               </div>
@@ -227,7 +230,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Date Issued
                 </p>
-                <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                <p className="mt-1 text-base font-semibold sm:mt-2 sm:text-lg text-slate-900 dark:text-slate-100">
                   {formatDate(invoice.created_at)}
                 </p>
               </div>
@@ -235,7 +238,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Due Date
                 </p>
-                <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                <p className="mt-1 text-base font-semibold sm:mt-2 sm:text-lg text-slate-900 dark:text-slate-100">
                   {formatDate(invoice.due_date)}
                 </p>
               </div>
@@ -243,7 +246,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
           </div>
 
           {/* Bill To */}
-          <div className="border-b border-slate-200 px-8 py-8 dark:border-slate-800">
+          <div className="border-b border-slate-200 px-4 py-5 sm:px-8 sm:py-8 dark:border-slate-800">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Bill To
             </p>
@@ -271,8 +274,30 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
           </div>
 
           {/* Line Items */}
-          <div className="border-b border-slate-200 px-8 py-8 dark:border-slate-800">
-            <div className="overflow-x-auto">
+          <div className="border-b border-slate-200 px-4 py-5 sm:px-8 sm:py-8 dark:border-slate-800">
+            <section aria-labelledby="invoice-services" className="sm:hidden">
+              <h2 id="invoice-services" className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Services</h2>
+              <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
+                {invoice.line_items.map((item, index) => {
+                  const serviceDate = invoiceServiceDateLabel(item);
+                  return (
+                    <li key={item.id || index} className="py-3 text-sm first:pt-1 last:pb-0">
+                      <div className="flex items-baseline justify-between gap-3 font-semibold text-slate-900 dark:text-slate-100">
+                        <span>{item.service}</span>
+                        <span className="shrink-0 tabular-nums">{formatCurrency(item.amount)}</span>
+                      </div>
+                      <div className="mt-1 space-y-0.5 text-slate-600 dark:text-slate-400">
+                        {serviceDate && <p>{serviceDate}</p>}
+                        {item.provider && <p>Provider: {item.provider}</p>}
+                        {item.description && <p>{item.description}</p>}
+                        <p>Qty {item.quantity} × {formatCurrency(item.rate)}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+            <div className="hidden overflow-x-auto sm:block">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-700">
@@ -326,9 +351,9 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
           </div>
 
           {/* Totals */}
-          <div className="border-b border-slate-200 px-8 py-8 dark:border-slate-800">
+          <div className="border-b border-slate-200 px-4 py-5 sm:px-8 sm:py-8 dark:border-slate-800">
             <div className="flex justify-end">
-              <div className="w-64 space-y-3">
+              <div className="w-full space-y-3 sm:w-64">
                 <div className="flex justify-between">
                   <span className="text-slate-600 dark:text-slate-400">Subtotal</span>
                   <span className="text-slate-900 dark:text-slate-100">{formatCurrency(invoice.subtotal)}</span>
@@ -375,7 +400,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
 
           {/* Payment Section */}
           {invoice.status !== 'paid' && invoice.status !== 'cancelled' && (
-            <div className="px-8 py-8">
+            <div className="px-4 py-5 sm:px-8 sm:py-8">
               <div className="space-y-3">
                 <OnlinePaymentOptions
                   portalToken={token}
@@ -388,7 +413,15 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                 />
 
                 {/* Venmo */}
-                {venmoHandle && (invoice as any).accept_venmo !== false && (
+                {vedaTransfers?.venmo && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                    <p className="font-semibold">Venmo</p>
+                    <p className="mt-1">Send to <a className="font-semibold text-blue-700 underline dark:text-blue-300" href={vedaTransfers.venmo.profileUrl}>{vedaTransfers.venmo.handle}</a>.</p>
+                    <p className="text-sm">Confirm recipient: {vedaTransfers.venmo.recipientName}</p>
+                    <p className="mt-2 text-sm">Include invoice {invoice.invoice_number} in the payment memo. Leave out medical information.</p>
+                  </div>
+                )}
+                {venmoHandle && (
                   <VenmoPayButton
                     venmoHandle={venmoHandle}
                     amount={invoice.total}
@@ -397,7 +430,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                 )}
 
                 {/* Zelle */}
-                {zelleContact && (invoice as any).accept_zelle !== false && (
+                {zelleContact && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
                     <div className="flex items-start gap-4">
                       <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-violet-50 dark:bg-violet-950">
@@ -413,8 +446,9 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                         <div className="mt-3 rounded-lg bg-slate-50 px-4 py-3 dark:bg-slate-700">
                           <p className="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Send to</p>
                           <p className="mt-1 font-mono text-base font-bold text-slate-900 dark:text-slate-100">{zelleContact}</p>
+                          {vedaTransfers?.zelle && <p className="mt-1 text-sm">Confirm recipient: {vedaTransfers.zelle.recipientName}</p>}
                           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            Include <span className="font-semibold">{invoice.invoice_number}</span> in the note
+                            Include <span className="font-semibold">{invoice.invoice_number}</span> in the note{vedaTransfers?.zelle ? '. Leave out medical information.' : ''}
                           </p>
                         </div>
                       </div>
@@ -427,7 +461,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
         </div>
 
         {/* Footer */}
-        <div className="mt-12 text-center text-sm text-slate-600 dark:text-slate-400">
+        <div className="mt-6 text-center text-sm sm:mt-12 text-slate-600 dark:text-slate-400">
           <p className="font-medium">{businessName}</p>
           {(businessWebsite || businessEmail) && (
             <p className="mt-1">

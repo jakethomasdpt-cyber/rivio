@@ -86,6 +86,8 @@ export interface Invoice {
   veda_organization_id?: string;
   veda_patient_id?: string;
   veda_invoice_id?: string;
+  accept_venmo?: boolean;
+  accept_zelle?: boolean;
   latest_payment_failure?: string;
   workspace?: Workspace;
 }
