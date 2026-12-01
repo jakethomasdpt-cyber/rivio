@@ -1,5 +1,3 @@
-import { getVedaInvoicePaymentOptions } from '@/lib/getVedaInvoicePaymentOptions';
-import { vedaTransferEmailHtml, type VedaTransferOptions } from '@/lib/vedaInvoicePaymentOptions';
 import { invoiceBranding } from '@/lib/integrationBranding';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -23,7 +21,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#x27;');
 }
 
-function invoiceEmailHtml(invoice: any, client: any, workspace: any, url: string, transfers: VedaTransferOptions) {
+function invoiceEmailHtml(invoice: any, client: any, workspace: any, url: string) {
   const businessName = escapeHtml(workspace?.business_name || 'Rivio');
   const brandColor = /^#[0-9A-Fa-f]{6}$/.test(workspace?.brand_color || '') ? workspace.brand_color : '#004a99';
   return `<!doctype html>
@@ -36,7 +34,6 @@ function invoiceEmailHtml(invoice: any, client: any, workspace: any, url: string
 <p style="margin:0 0 24px;color:#475569;">Your invoice is ready to review and pay securely online.</p>
 <p style="margin:0 0 24px;font-size:28px;font-weight:800;">${Number(invoice.total || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</p>
 <a href="${url}" style="display:inline-block;background:${brandColor};color:#fff;text-decoration:none;font-weight:700;padding:13px 24px;border-radius:8px;">View &amp; Pay Invoice</a>
-${vedaTransferEmailHtml(transfers, invoice.invoice_number, escapeHtml)}
 </td></tr>
 </table>
 </td></tr></table>
@@ -103,7 +100,6 @@ export async function POST(
       return NextResponse.json(responseBody);
     }
 
-    const transfers = await getVedaInvoicePaymentOptions(invoice, dbClient);
     const resend = new Resend(process.env.RESEND_API_KEY);
     const businessName = workspace?.business_name || 'Rivio';
     const url = hostedInvoiceUrl(invoice.portal_token);
@@ -112,7 +108,7 @@ export async function POST(
       replyTo: workspace?.email || 'jakethomasdpt@gmail.com',
       to: patientEmail,
       subject: `Invoice ${invoice.invoice_number} from ${businessName}`,
-      html: invoiceEmailHtml(invoice, client, workspace, url, transfers),
+      html: invoiceEmailHtml(invoice, client, workspace, url),
     });
 
     if (emailError) {

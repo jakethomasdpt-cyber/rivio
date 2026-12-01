@@ -58,7 +58,7 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
 
     async function initialize() {
       const key = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
-      if (!key) throw new Error('HSA card entry is unavailable. Please try again later.');
+      if (!key) throw new Error('HSA or FSA card entry is unavailable. Please try again later.');
       const stripe = await loadStripe(key);
       if (controller.signal.aborted) return;
       if (!stripe) throw new Error('Secure card entry could not load. Please try again.');
@@ -73,7 +73,7 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
       });
       const body = await response.json();
       if (controller.signal.aborted) return;
-      if (!response.ok) throw new Error(body.error || 'HSA card entry is unavailable.');
+      if (!response.ok) throw new Error(body.error || 'HSA or FSA card entry is unavailable.');
       if (typeof body.clientSecret !== 'string' || !body.clientSecret || body.amountCents !== amountCents) {
         throw new Error('The checkout total changed. Refresh your invoice before paying.');
       }
@@ -104,7 +104,7 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
     }
 
     void initialize().catch((cause: unknown) => {
-      failEntry(cause instanceof Error ? cause.message : 'Unable to open HSA card entry.');
+      failEntry(cause instanceof Error ? cause.message : 'Unable to open HSA or FSA card entry.');
     });
     return dispose;
   }, [amountCents, portalPath, attempt, useLink]);
@@ -131,7 +131,7 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
     try {
       const result = await checkout.confirm({ redirect: 'if_required', ...(needsEmail ? { email: email.trim() } : {}) });
       if (result.type === 'error') {
-        setError(result.error.message || 'Your HSA card payment could not be completed.');
+        setError(result.error.message || 'Your HSA or FSA card payment could not be completed.');
         setReviewedCard(false);
         confirming.current = false;
         setSubmitting(false);
@@ -147,9 +147,9 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
 
   return (
     <form onSubmit={pay} className="space-y-4 rounded-xl border border-slate-200 p-5 dark:border-slate-700">
-      <h2 className="text-xl font-bold">{useLink ? 'Choose your HSA card with Link' : 'Enter your HSA card'}</h2>
+      <h2 className="text-xl font-bold">{useLink ? 'Choose your HSA or FSA card' : 'Enter your HSA or FSA card'}</h2>
       <p className="text-sm">Invoice total {formatCurrency(amountCents / 100)}. No processing fee.</p>
-      {useLink && <p className="text-sm">Choose your HSA card in Stripe Link or add it to your Link wallet. Check the last four digits against your HSA card before paying.</p>}
+      {useLink && <p className="text-sm">Use a card saved in Stripe Link or enter your HSA or FSA card details. You can save your card in Link for future payments.</p>}
       {needsEmail && <label className="block text-sm font-medium">Email for this payment
         <input type="email" required autoComplete="email" value={email} disabled={submitting}
           onChange={event => setEmail(event.target.value)} className="mt-1 block w-full rounded border p-2" />
@@ -160,7 +160,7 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={reviewedCard} required disabled={!complete || submitting}
             onChange={event => setReviewedCard(event.target.checked)} className="mt-0.5 size-4 shrink-0" />
-          I checked the last four digits shown in Stripe and confirm this is my HSA card.
+          I checked the last four digits shown in Stripe and confirm this is my HSA or FSA card.
         </label>
       )}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
@@ -170,10 +170,10 @@ export default function HsaCardForm({ portalToken, amountCents, useLink, onEnter
             className="min-h-11 rounded-lg bg-blue-600 px-5 py-2 font-semibold text-white">Retry card entry</button> : (
           <button type="submit" disabled={!ready || !complete || (useLink && !reviewedCard) || submitting}
             className="min-h-11 rounded-lg bg-blue-600 px-5 py-2 font-semibold text-white disabled:opacity-50">
-            {submitting ? 'Processing…' : `Pay ${formatCurrency(amountCents / 100)} with this HSA card`}
+            {submitting ? 'Processing…' : `Pay ${formatCurrency(amountCents / 100)} with this card`}
           </button>)}
           {useLink && <button type="button" onClick={onEnterNew} disabled={submitting} className="min-h-11 underline">
-            Enter a new HSA card without Link
+            Enter card without Link
           </button>}
           <button type="button" onClick={onCancel} disabled={submitting} className="min-h-11 underline">Back to payment options</button>
         </div>

@@ -43,12 +43,3 @@ export function readVedaInvoicePaymentOptions(value: unknown): VedaTransferOptio
     venmo: venmo.enabled === true && venmoName && profileUrl ? { handle, profileUrl, recipientName: venmoName } : null,
   };
 }
-
-export function vedaTransferEmailHtml({ venmo, zelle }: VedaTransferOptions, invoiceNumber: string, escape: (value: string) => string) {
-  if (!venmo && !zelle) return '';
-  return [
-    zelle && `<p><strong>Zelle</strong><br>Send to ${escape(zelle.recipient)}. Confirm recipient: ${escape(zelle.recipientName)}.</p>`,
-    venmo && `<p><strong>Venmo</strong><br>Send to <a href="${escape(venmo.profileUrl)}">${escape(venmo.handle)}</a>. Confirm recipient: ${escape(venmo.recipientName)}.</p>`,
-    `<p>Include invoice ${escape(invoiceNumber)} in the payment memo. Leave out medical information.</p>`,
-  ].filter(Boolean).join('');
-}

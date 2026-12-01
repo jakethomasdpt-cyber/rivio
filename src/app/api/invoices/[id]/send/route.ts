@@ -1,5 +1,3 @@
-import { getVedaInvoicePaymentOptions } from '@/lib/getVedaInvoicePaymentOptions';
-import { vedaTransferEmailHtml, type VedaTransferOptions } from '@/lib/vedaInvoicePaymentOptions';
 import { invoiceBranding, brandInvoiceItems } from '@/lib/integrationBranding';
 import { createAuthServerClient } from '@/lib/auth-server';
 import { createDatabaseClient } from '@/lib/database';
@@ -40,23 +38,13 @@ function generateInvoiceEmailHTML(
   client: any,
   lineItems: any[],
   portalToken: string,
-  workspace: any,
-  transfers: VedaTransferOptions | null
+  workspace: any
 ): string {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   const portalUrl = `${appUrl}/portal/${portalToken}`;
 
   const businessName = escapeHtml(workspace?.business_name || 'Your Provider');
-  const venmoHandle = escapeHtml(workspace?.venmo_handle || '');
-  const zelleContact = escapeHtml(workspace?.zelle_phone || '');
   const brandColor = /^#[0-9A-Fa-f]{6}$/.test(workspace?.brand_color || '') ? workspace.brand_color : '#1d4ed8';
-
-  // Darken brand color slightly for hover states (simplified: use as-is for email)
-  const brandColorLight = brandColor + '18'; // 10% opacity version for backgrounds
-
-  const venmoDeepLink = venmoHandle
-    ? `venmo://paycharge?txn=pay&recipients=${venmoHandle}&amount=${invoice.total}&note=${encodeURIComponent('Invoice ' + invoice.invoice_number)}`
-    : '';
 
   const lineItemsHTML = lineItems
     .map((item, i) => `
@@ -69,65 +57,6 @@ function generateInvoiceEmailHTML(
     </tr>`
     )
     .join('');
-
-  // Build payment method buttons
-  const paymentButtons: string[] = [];
-
-  // Primary CTA — view & pay
-  paymentButtons.push(`
-    <tr>
-      <td align="center" style="padding-bottom: 12px;">
-        <a href="${portalUrl}" target="_blank"
-           style="display: inline-block; background-color: ${brandColor}; color: #ffffff; text-decoration: none;
-                  padding: 14px 40px; border-radius: 8px; font-size: 16px; font-weight: 700;
-                  letter-spacing: -0.01em; min-width: 220px; text-align: center;">
-          View &amp; Pay Invoice →
-        </a>
-      </td>
-    </tr>
-    <tr>
-      <td align="center" style="padding-bottom: 20px;">
-        <span style="font-size: 12px; color: #94a3b8;">Pay by card or bank transfer · secured by Stripe</span>
-      </td>
-    </tr>`);
-
-  if (transfers) {
-    const instructions = vedaTransferEmailHtml(transfers, invoice.invoice_number, escapeHtml);
-    if (instructions) paymentButtons.push(`<tr><td>${instructions}</td></tr>`);
-  }
-  if (!invoice.veda_organization_id && venmoHandle) {
-    paymentButtons.push(`
-    <tr>
-      <td align="center" style="padding-bottom: 12px;">
-        <a href="${venmoDeepLink}"
-           style="display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none;
-                  padding: 12px 32px; border-radius: 8px; font-size: 14px; font-weight: 600;
-                  min-width: 220px; text-align: center;">
-          Pay with Venmo (@${venmoHandle})
-        </a>
-      </td>
-    </tr>`);
-  }
-
-  if (!invoice.veda_organization_id && zelleContact) {
-    paymentButtons.push(`
-    <tr>
-      <td align="center" style="padding-bottom: 8px;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 320px; margin: 0 auto;
-               background-color: #f1f5f9; border-radius: 8px; border: 1px solid #e2e8f0;">
-          <tr>
-            <td style="padding: 14px 20px; text-align: center;">
-              <p style="margin: 0; font-size: 13px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em;">Pay via Zelle</p>
-              <p style="margin: 6px 0 0 0; font-size: 16px; font-weight: 700; color: #1e293b; font-family: monospace;">${zelleContact}</p>
-              <p style="margin: 6px 0 0 0; font-size: 12px; color: #94a3b8;">Include invoice # in the note</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>`);
-  }
-
-  const paymentSection = paymentButtons.join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -282,7 +211,21 @@ function generateInvoiceEmailHTML(
                 <td style="padding: 0 40px 40px; border-top: 2px solid ${brandColor}; padding-top: 32px; margin-top: 8px;">
                   <p style="margin: 0 0 20px 0; font-size: 16px; font-weight: 700; color: #1e293b; text-align: center;">Pay your invoice</p>
                   <table width="100%" cellpadding="0" cellspacing="0">
-                    ${paymentSection}
+                    <tr>
+                      <td align="center" style="padding-bottom: 12px;">
+                        <a href="${portalUrl}" target="_blank"
+                           style="display: inline-block; background-color: ${brandColor}; color: #ffffff; text-decoration: none;
+                                  padding: 14px 40px; border-radius: 8px; font-size: 16px; font-weight: 700;
+                                  letter-spacing: -0.01em; min-width: 220px; text-align: center;">
+                          View &amp; Pay Invoice →
+                        </a>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td align="center" style="padding-bottom: 20px;">
+                        <span style="font-size: 12px; color: #94a3b8;">Pay by card or bank transfer · secured by Stripe</span>
+                      </td>
+                    </tr>
                   </table>
                 </td>
               </tr>
@@ -387,8 +330,7 @@ export async function POST(
       invoice.clients,
       brandInvoiceItems(invoice, workspace, lineItems || []),
       portalToken,
-      workspace,
-      invoice.veda_organization_id ? await getVedaInvoicePaymentOptions(invoice, dbClient) : null
+      workspace
     );
 
     // Send email via Resend

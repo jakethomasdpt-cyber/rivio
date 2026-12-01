@@ -1,24 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readVedaInvoicePaymentOptions, vedaTransferEmailHtml } from './vedaInvoicePaymentOptions.ts';
+import { readVedaInvoicePaymentOptions } from './vedaInvoicePaymentOptions.ts';
 
 const options = {
   zelle: { enabled: true, recipient: 'transfers@example.org', recipientName: 'A & B Clinic' },
   venmo: { enabled: true, handle: '@clinic-name', recipientName: 'Clinic Venmo', profileUrl: 'https://www.venmo.com/u/clinic-name/' },
 };
-const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 test('patient instructions include only verified invoice recipients and an exact profile link', () => {
   const transfers = readVedaInvoicePaymentOptions(options);
   assert.deepEqual(transfers.venmo, { handle: '@clinic-name', recipientName: 'Clinic Venmo', profileUrl: 'https://venmo.com/u/clinic-name' });
-  const html = vedaTransferEmailHtml(transfers, 'INT-001', escape);
-  for (const text of ['Zelle', 'transfers@example.org', 'A &amp; B Clinic', 'Venmo', '>@clinic-name</a>', 'Clinic Venmo', 'INT-001']) {
-    assert.ok(html.includes(text));
-  }
-  assert.equal(vedaTransferEmailHtml(readVedaInvoicePaymentOptions(null), 'INT-001', escape), '');
+  assert.deepEqual(transfers.zelle, { recipient: 'transfers@example.org', recipientName: 'A & B Clinic' });
+  assert.deepEqual(readVedaInvoicePaymentOptions(null), { zelle: null, venmo: null });
   const disabled = readVedaInvoicePaymentOptions({ zelle: { ...options.zelle, enabled: false }, venmo: { ...options.venmo, enabled: false } });
   assert.deepEqual(disabled, { zelle: null, venmo: null });
-  assert.equal(vedaTransferEmailHtml(disabled, 'INT-001', escape), '');
 });
 
 test('malformed recipients are omitted independently', () => {

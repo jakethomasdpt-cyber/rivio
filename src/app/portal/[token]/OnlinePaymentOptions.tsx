@@ -93,7 +93,7 @@ export default function OnlinePaymentOptions({
       <fieldset disabled={!!error} className="min-w-0 space-y-3">
         {allowAch && savedMethods.length > 0 && <SavedAchPayButton {...buttonProps} savedMethods={savedMethods} />}
         {allowAch && <AchPayButton {...buttonProps} hasSurcharge={surcharge?.enabled} />}
-        {allowCard && <StripePayButton {...buttonProps} total={invoiceTotal} onEnterHsa={setHsaMode} />}
+        {allowCard && <StripePayButton {...buttonProps} total={invoiceTotal} onEnterHsa={() => setHsaMode('link')} />}
         {(allowCard || allowWallet) && (
           <fieldset disabled={cardLimitExceeded} className="min-w-0 space-y-3">
             {cardLimitExceeded && !error && (
