@@ -25,8 +25,10 @@ export async function POST(
     const useHsa = payment_method === 'hsa';
 
     const useElements = body.ui_mode === 'elements';
-    const useHsaLink = body.hsa_wallet === 'link';
-    if (body.hsa_wallet !== undefined && (!useHsaLink || !useHsa || !useElements)) {
+    if (useHsa && useElements && body.hsa_wallet === 'link') {
+      return NextResponse.json({ error: 'Refresh the invoice to enter your HSA or FSA card directly.' }, { status: 409 });
+    }
+    if (body.hsa_wallet !== undefined) {
       return NextResponse.json({ error: 'Unsupported HSA wallet selection.' }, { status: 400 });
     }
     if (body.ui_mode !== undefined && (!useElements || (!useHsa && payment_method !== 'wallet'))) {
@@ -215,7 +217,6 @@ export async function POST(
     const paymentMetadata = {
       invoice_id: invoice.id,
       ...(useHsa ? { selected_payment_method: 'hsa' } : {}),
-      ...(useHsaLink ? { hsa_wallet: 'link' } : {}),
       portal_token: portalToken,
       surcharge_amount: String(surchargeAmount),
       additional_payment_cents: String(additionalCents),
@@ -226,7 +227,7 @@ export async function POST(
       mode: 'payment',
       ...(useHsa ? {
         customer_email: client?.email || undefined,
-        wallet_options: { link: { display: useHsaLink ? 'auto' : 'never' } },
+        wallet_options: { link: { display: 'never' } },
       } : { customer: stripeCustomerId || undefined }),
       line_items: stripeLineItems,
       ...(useElements ? {

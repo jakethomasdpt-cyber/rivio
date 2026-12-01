@@ -104,34 +104,31 @@ test('patient checkout charges the configured percentage only on the invoice bal
   }
 
   const hsaFields = { ui_mode: 'elements', expected_total_cents: 10000 };
-  for (const usingLink of [false, true]) {
-    const scenario = usingLink ? 'patient opts into Link' : 'patient chooses fresh entry';
-    await t.test(`HSA checkout isolates the returning patient's clinic card when the ${scenario}`, async () => {
-      const before = sessions.length;
-      const response = await checkout('hsa', 0, usingLink ? { ...hsaFields, hsa_wallet: 'link' } : hsaFields);
-      assert.equal(response.status, 200);
-      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
-      assert.deepEqual(await response.json(), { clientSecret: 'synthetic-session-secret', amountCents: 10000 });
-      assert.equal(sessions.length, before + 1);
-      const session = sessions[before];
-      assert.equal(session.ui_mode, 'elements');
-      assert.deepEqual(session.payment_method_types, ['card']);
-      assert.equal(session.customer, undefined);
-      assert.equal(session.customer_email, returningClient.email);
-      assert.equal(session.wallet_options?.link?.display, usingLink ? 'auto' : 'never');
-      assert.deepEqual(session.line_items?.map(item => [item.quantity, item.price_data?.unit_amount]), [[1, 10000]]);
-      assert.equal(session.success_url, undefined);
-      assert.equal(session.cancel_url, undefined);
-      assert.equal(session.payment_intent_data?.setup_future_usage, undefined);
-      for (const metadata of [session.metadata, session.payment_intent_data?.metadata]) {
-        assert.equal(metadata?.invoice_id, invoice.id);
-        assert.equal(metadata?.selected_payment_method, 'hsa');
-        assert.equal(metadata?.hsa_wallet, usingLink ? 'link' : undefined);
-        assert.equal(Number(metadata?.surcharge_amount), 0);
-        assert.equal(Number(metadata?.additional_payment_cents), 0);
-      }
-    });
-  }
+  await t.test('HSA and FSA require direct card entry for a returning patient', async () => {
+    const before = sessions.length;
+    const response = await checkout('hsa', 0, hsaFields);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await response.json(), { clientSecret: 'synthetic-session-secret', amountCents: 10000 });
+    assert.equal(sessions.length, before + 1);
+    const session = sessions[before];
+    assert.equal(session.ui_mode, 'elements');
+    assert.deepEqual(session.payment_method_types, ['card']);
+    assert.equal(session.customer, undefined);
+    assert.equal(session.customer_email, returningClient.email);
+    assert.equal(session.wallet_options?.link?.display, 'never');
+    assert.deepEqual(session.line_items?.map(item => [item.quantity, item.price_data?.unit_amount]), [[1, 10000]]);
+    assert.equal(session.success_url, undefined);
+    assert.equal(session.cancel_url, undefined);
+    assert.equal(session.payment_intent_data?.setup_future_usage, undefined);
+    for (const metadata of [session.metadata, session.payment_intent_data?.metadata]) {
+      assert.equal(metadata?.invoice_id, invoice.id);
+      assert.equal(metadata?.selected_payment_method, 'hsa');
+      assert.equal(metadata?.hsa_wallet, undefined);
+      assert.equal(Number(metadata?.surcharge_amount), 0);
+      assert.equal(Number(metadata?.additional_payment_cents), 0);
+    }
+  });
 
   for (const [additionalCents, totalCents] of [[0, 10300], [1, 10301], [2000, 12300]]) {
     const response = await checkout('wallet', additionalCents, { ui_mode: 'elements', expected_total_cents: totalCents });
@@ -171,7 +168,12 @@ test('patient checkout charges the configured percentage only on the invoice bal
   }
   assert.equal((await checkout('hsa', 0, { hsa_wallet: 'link' })).status, 400);
   assert.equal((await checkout('card', 0, { hsa_wallet: 'link' })).status, 400);
-  assert.equal((await checkout('hsa', 1, { ...hsaFields, hsa_wallet: 'link' })).status, 400);
+  const retiredLink = await checkout('hsa', 0, { ...hsaFields, hsa_wallet: 'link' });
+  assert.equal(retiredLink.status, 409);
+  const linkError = await retiredLink.json();
+  assert.match(linkError.error, /refresh/i);
+  assert.equal(linkError.clientSecret, undefined);
+  assert.equal(linkError.url, undefined);
   assert.equal((await checkout('hsa', 1, hsaFields)).status, 400, 'optional amounts cannot be charged to HSA');
   assert.equal((await checkout('hsa', 0, { ui_mode: 'elements' })).status, 400);
   assert.equal((await checkout('hsa', 0, { ...hsaFields, expected_total_cents: 9900 })).status, 409);

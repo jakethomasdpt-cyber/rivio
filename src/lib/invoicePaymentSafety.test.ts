@@ -108,11 +108,12 @@ test('loading the direct wallet does not replace an active hosted payment sessio
 });
 
 test('switching to HSA replaces the unpaid session and protects fresh entry from wallet prefetch', async (t) => {
-  for (const prior of ['hosted', 'wallet'] as const) {
+  for (const prior of ['hosted', 'wallet', 'legacy HSA Link'] as const) {
     await t.test(prior, async () => {
       const db = poolFixture({ ...invoice, accept_wallet: true, stripe_checkout_session_id: 'prior' });
       const sessions = [{ id: 'prior', status: 'open', payment_status: 'unpaid',
-        ui_mode: prior === 'wallet' ? 'elements' : 'hosted_page', metadata: { invoice_id: invoice.id, checkout_terms_hash: 'prior' } }];
+        ui_mode: prior === 'hosted' ? 'hosted_page' : 'elements', metadata: { invoice_id: invoice.id, checkout_terms_hash: 'prior',
+          ...(prior === 'legacy HSA Link' ? { selected_payment_method: 'hsa', hsa_wallet: 'link' } : {}) } }];
       const { stripe, expired } = stripeFixture(sessions);
       stripe.checkout.sessions.create = async (params: typeof sessions[number]) => {
         const id = 'session-' + sessions.length;
@@ -121,8 +122,8 @@ test('switching to HSA replaces the unpaid session and protects fresh entry from
         sessions.push(session);
         return session;
       };
-      const selectHsa = (link: 'auto' | 'never' = 'never') => createCheckoutForLockedInvoice(db.pool, stripe, invoice.id,
-        { total: invoice.total, hsa: true }, { ui_mode: 'elements', wallet_options: { link: { display: link } },
+      const selectHsa = () => createCheckoutForLockedInvoice(db.pool, stripe, invoice.id,
+        { total: invoice.total, hsa: true }, { ui_mode: 'elements', wallet_options: { link: { display: 'never' } },
           metadata: { invoice_id: invoice.id, selected_payment_method: 'hsa' } });
       const hsa = await selectHsa();
       assert.deepEqual(expired, ['prior']);
@@ -132,18 +133,11 @@ test('switching to HSA replaces the unpaid session and protects fresh entry from
       assert.equal(db.row().stripe_checkout_session_id, hsa.id);
       assert.equal(sessions.length, 2);
       assert.deepEqual(expired, ['prior']);
-      const link = await selectHsa('auto');
-      assert.notEqual(link.id, hsa.id);
-      assert.equal((await selectHsa('auto')).id, link.id);
-      assert.deepEqual(expired, ['prior', hsa.id]);
-      const fresh = await selectHsa('never');
-      assert.notEqual(fresh.id, link.id);
-      assert.deepEqual(expired, ['prior', hsa.id, link.id]);
-      const active = sessions.find(session => session.id === fresh.id)!;
+      const active = sessions.find(session => session.id === hsa.id)!;
       active.status = 'complete';
       active.payment_status = 'paid';
-      await assert.rejects(selectHsa('auto'), /completed or processing/);
-      assert.equal(sessions.length, 4);
+      await assert.rejects(selectHsa(), /completed or processing/);
+      assert.equal(sessions.length, 2);
     });
   }
 });
