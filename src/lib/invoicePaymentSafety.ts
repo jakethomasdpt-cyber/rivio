@@ -127,35 +127,36 @@ export async function withInvoicePaymentOperation<T>(pool: Pool, invoiceId: stri
 }
 
 /** Older checkouts could leave multiple links active. Inspect them once, before replacing a legacy session. */
-async function reconcileCheckoutSessions(stripe: Stripe, invoice: Record<string, any>, hash: string, directWallet: boolean) {
+async function reconcileCheckoutSessions(stripe: Stripe, invoice: Record<string, any>, hash: string,
+  useElements: boolean, backgroundWallet: boolean) {
   if (!invoice.stripe_checkout_session_id) return null;
   const latest = await stripe.checkout.sessions.retrieve(invoice.stripe_checkout_session_id);
   if (latest.metadata?.invoice_id !== invoice.id) throw new InvoicePaymentConflict('Stored checkout belongs to a different invoice.');
-  if (latest.status === 'complete' || latest.payment_status === 'paid') {
-    throw new InvoicePaymentConflict('Stripe payment is completed or processing.');
+  function assertReplaceable(session: Stripe.Checkout.Session) {
+    if (session.status === 'complete' || session.payment_status === 'paid') {
+      throw new InvoicePaymentConflict('Stripe payment is completed or processing.');
+    }
+    // Apple Pay initializes when the page loads, before the patient chooses a method.
+    if (backgroundWallet && session.status === 'open' &&
+        (session.ui_mode !== 'elements' || session.metadata?.selected_payment_method === 'hsa')) {
+      throw new InvoicePaymentConflict('Another checkout is already open for this invoice.');
+    }
   }
-  if (latest.status === 'open' && directWallet && latest.ui_mode !== 'elements') {
-    throw new InvoicePaymentConflict('A hosted checkout is already open for this invoice.');
-  }
+  assertReplaceable(latest);
   const sessions: Stripe.Checkout.Session[] = [latest];
   if (!latest.metadata?.checkout_terms_hash) {
     const created = Math.floor(new Date(invoice.created_at).getTime() / 1000);
     if (!Number.isFinite(created)) throw new InvoicePaymentConflict('Invoice creation time is unavailable.');
     // Legacy dashboard checkout had no customer ID; filtering by customer would miss those links.
     for await (const historical of stripe.checkout.sessions.list({ created: { gte: created, lte: latest.created }, limit: 100 })) {
-      if (historical.metadata?.invoice_id === invoice.id && historical.id !== latest.id) sessions.push(historical);
-    }
-  }
-  for (const session of sessions) {
-    if (session.status === 'complete' || session.payment_status === 'paid') {
-      throw new InvoicePaymentConflict('Stripe payment is completed or processing.');
-    }
-    if (session.status === 'open' && directWallet && session.ui_mode !== 'elements') {
-      throw new InvoicePaymentConflict('A hosted checkout is already open for this invoice.');
+      if (historical.metadata?.invoice_id === invoice.id && historical.id !== latest.id) {
+        assertReplaceable(historical);
+        sessions.push(historical);
+      }
     }
   }
   if (latest.status === 'open' && latest.metadata?.checkout_terms_hash === hash
-    && (directWallet ? latest.ui_mode === 'elements' && latest.client_secret : latest.url)) {
+    && (useElements ? latest.ui_mode === 'elements' && latest.client_secret : latest.url)) {
     return latest;
   }
   for (const session of sessions) {
@@ -186,7 +187,8 @@ export async function createCheckoutForLockedInvoice(pool: Pool, stripe: Stripe,
     await assertNoRecordedPayments(client, invoiceId);
     const hash = createHash('sha256').update(JSON.stringify(params)).digest('hex');
     try {
-      const existing = await reconcileCheckoutSessions(stripe, invoice, hash, params.ui_mode === 'elements');
+      const useElements = params.ui_mode === 'elements';
+      const existing = await reconcileCheckoutSessions(stripe, invoice, hash, useElements, useElements && expected.wallet === true);
       if (existing) return existing;
     } catch (error) {
       // No new checkout has been requested. A refreshed attempt must check the old Stripe state again.

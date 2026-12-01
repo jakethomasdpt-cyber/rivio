@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MAX_CHECKOUT_CENTS, parseAdditionalPayment } from '@/lib/portalPaymentAmounts';
 import { formatCurrency } from '@/lib/utils';
 import AchPayButton from './AchPayButton';
+import HsaCardForm from './HsaCardForm';
 import SavedAchPayButton, { type SavedMethod } from './SavedAchPayButton';
 import StripePayButton, { type SurchargeInfo } from './StripePayButton';
 import WalletPayButton from './WalletPayButton';
@@ -24,6 +25,7 @@ export default function OnlinePaymentOptions({
   const [expanded, setExpanded] = useState(false);
   const [amount, setAmount] = useState('');
   const [processing, setProcessing] = useState(false);
+  const [hsaMode, setHsaMode] = useState<'new' | 'link' | null>(null);
 
   const paymentMethodsHeading = (
     <header>
@@ -32,6 +34,11 @@ export default function OnlinePaymentOptions({
     </header>
   );
   if (!allowAch && !allowCard && !allowWallet) return paymentMethodsHeading;
+
+  if (allowCard && hsaMode) {
+    return <HsaCardForm key={hsaMode} useLink={hsaMode === 'link'} onEnterNew={() => setHsaMode('new')} portalToken={portalToken} amountCents={Math.round(invoiceTotal * 100)}
+      onCancel={() => setHsaMode(null)} />;
+  }
 
   const additionalPaymentCents = parseAdditionalPayment(amount);
   const totalCents = Math.round(invoiceTotal * 100) + (additionalPaymentCents ?? 0);
@@ -86,7 +93,7 @@ export default function OnlinePaymentOptions({
       <fieldset disabled={!!error} className="min-w-0 space-y-3">
         {allowAch && savedMethods.length > 0 && <SavedAchPayButton {...buttonProps} savedMethods={savedMethods} />}
         {allowAch && <AchPayButton {...buttonProps} hasSurcharge={surcharge?.enabled} />}
-        {allowCard && <StripePayButton {...buttonProps} total={invoiceTotal} method="hsa" />}
+        {allowCard && <StripePayButton {...buttonProps} total={invoiceTotal} onEnterHsa={setHsaMode} />}
         {(allowCard || allowWallet) && (
           <fieldset disabled={cardLimitExceeded} className="min-w-0 space-y-3">
             {cardLimitExceeded && !error && (

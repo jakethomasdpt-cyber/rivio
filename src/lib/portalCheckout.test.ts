@@ -11,7 +11,9 @@ const require = createRequire(import.meta.url);
 // Load the actual App Router handler, substituting only the DB and the external
 // checkout operation. The line items and metadata come directly from the handler.
 test('patient checkout charges the configured percentage only on the invoice balance', async (t) => {
-  const invoice = { id: 'invoice', user_id: 'clinic', total: 100, status: 'sent', accept_ach: true, accept_wallet: true, accept_credit_card: true };
+  const returningClient = { id: 'client', stripe_customer_id: 'cus_returning_fixture', email: 'patient@example.test' };
+  const invoice = { id: 'invoice', user_id: 'clinic', total: 100, status: 'sent', accept_ach: true, accept_wallet: true,
+    accept_credit_card: true, clients: returningClient };
   const workspace = { surcharge_enabled: true, card_surcharge_rate: 3, surcharge_label: 'Card fee' };
   const invoiceItems = [{ service: 'Therapy visit', quantity: 1, rate: 100 }];
   const sessions: Stripe.Checkout.SessionCreateParams[] = [];
@@ -77,7 +79,6 @@ test('patient checkout charges the configured percentage only on the invoice bal
     ['card', 0, 300, 10300], // Patient clears the amount.
     ['card', 1, 300, 10301],
     ['wallet', 2000, 300, 12300],
-    ['hsa', 0, 0, 10000],
     ['ach', undefined, 0, 10000],
     ['ach', 2000, 0, 12000],
     ['ach', 0, 0, 10000],
@@ -88,14 +89,7 @@ test('patient checkout charges the configured percentage only on the invoice bal
     assert.deepEqual(await response.json(), { url: 'https://example.test/checkout' });
     assert.equal(sessions.length, before + 1);
     const session = sessions[before];
-    if (method === 'hsa') {
-      assert.deepEqual(session.payment_method_types, ['card']);
-      const instructions = session.custom_text?.submit;
-      assert.ok(instructions);
-      assert.match(instructions.message, /HSA card.*eligible expenses/);
-      assert.equal(session.metadata?.selected_payment_method, 'hsa');
-      assert.equal(session.payment_intent_data?.metadata?.selected_payment_method, 'hsa');
-    }
+    assert.equal(session.customer, returningClient.stripe_customer_id);
     const items = session.line_items!;
     const fee = items.find(item => item.price_data?.product_data?.name === 'Card fee');
     assert.equal(fee?.price_data?.unit_amount ?? 0, expectedFee);
@@ -107,6 +101,36 @@ test('patient checkout charges the configured percentage only on the invoice bal
       assert.equal(Number(metadata?.surcharge_amount), expectedFee / 100);
       assert.equal(Number(metadata?.additional_payment_cents ?? 0), extra ?? 0);
     }
+  }
+
+  const hsaFields = { ui_mode: 'elements', expected_total_cents: 10000 };
+  for (const usingLink of [false, true]) {
+    const scenario = usingLink ? 'patient opts into Link' : 'patient chooses fresh entry';
+    await t.test(`HSA checkout isolates the returning patient's clinic card when the ${scenario}`, async () => {
+      const before = sessions.length;
+      const response = await checkout('hsa', 0, usingLink ? { ...hsaFields, hsa_wallet: 'link' } : hsaFields);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      assert.deepEqual(await response.json(), { clientSecret: 'synthetic-session-secret', amountCents: 10000 });
+      assert.equal(sessions.length, before + 1);
+      const session = sessions[before];
+      assert.equal(session.ui_mode, 'elements');
+      assert.deepEqual(session.payment_method_types, ['card']);
+      assert.equal(session.customer, undefined);
+      assert.equal(session.customer_email, returningClient.email);
+      assert.equal(session.wallet_options?.link?.display, usingLink ? 'auto' : 'never');
+      assert.deepEqual(session.line_items?.map(item => [item.quantity, item.price_data?.unit_amount]), [[1, 10000]]);
+      assert.equal(session.success_url, undefined);
+      assert.equal(session.cancel_url, undefined);
+      assert.equal(session.payment_intent_data?.setup_future_usage, undefined);
+      for (const metadata of [session.metadata, session.payment_intent_data?.metadata]) {
+        assert.equal(metadata?.invoice_id, invoice.id);
+        assert.equal(metadata?.selected_payment_method, 'hsa');
+        assert.equal(metadata?.hsa_wallet, usingLink ? 'link' : undefined);
+        assert.equal(Number(metadata?.surcharge_amount), 0);
+        assert.equal(Number(metadata?.additional_payment_cents), 0);
+      }
+    });
   }
 
   for (const [additionalCents, totalCents] of [[0, 10300], [1, 10301], [2000, 12300]]) {
@@ -139,10 +163,20 @@ test('patient checkout charges the configured percentage only on the invoice bal
   for (const invalid of [-1, 1.5, '2000', 99_999_999]) {
     assert.equal((await checkout('card', invalid)).status, 400);
   }
-  assert.equal((await checkout('hsa', 1)).status, 400, 'optional amounts cannot be charged to HSA');
+  const legacyHsa = await checkout('hsa', 0);
+  assert.ok(legacyHsa.status >= 400 && legacyHsa.status < 500, 'a stale page must not open hosted HSA checkout');
+  assert.ok(!(await legacyHsa.json()).url);
+  for (const hsa_wallet of ['card', false, null]) {
+    assert.equal((await checkout('hsa', 0, { ...hsaFields, hsa_wallet })).status, 400);
+  }
+  assert.equal((await checkout('hsa', 0, { hsa_wallet: 'link' })).status, 400);
+  assert.equal((await checkout('card', 0, { hsa_wallet: 'link' })).status, 400);
+  assert.equal((await checkout('hsa', 1, { ...hsaFields, hsa_wallet: 'link' })).status, 400);
+  assert.equal((await checkout('hsa', 1, hsaFields)).status, 400, 'optional amounts cannot be charged to HSA');
   assert.equal((await checkout('hsa', 0, { ui_mode: 'elements' })).status, 400);
+  assert.equal((await checkout('hsa', 0, { ...hsaFields, expected_total_cents: 9900 })).status, 409);
   invoice.accept_credit_card = false;
-  assert.equal((await checkout('hsa', 0)).status, 400);
+  assert.equal((await checkout('hsa', 0, hsaFields)).status, 400);
   invoice.accept_ach = false;
   assert.equal((await checkout('ach', 2000)).status, 400, 'a disabled ACH method cannot fall back to card');
   invoice.accept_wallet = false;

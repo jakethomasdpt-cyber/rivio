@@ -107,6 +107,47 @@ test('loading the direct wallet does not replace an active hosted payment sessio
   assert.deepEqual(expired, []);
 });
 
+test('switching to HSA replaces the unpaid session and protects fresh entry from wallet prefetch', async (t) => {
+  for (const prior of ['hosted', 'wallet'] as const) {
+    await t.test(prior, async () => {
+      const db = poolFixture({ ...invoice, accept_wallet: true, stripe_checkout_session_id: 'prior' });
+      const sessions = [{ id: 'prior', status: 'open', payment_status: 'unpaid',
+        ui_mode: prior === 'wallet' ? 'elements' : 'hosted_page', metadata: { invoice_id: invoice.id, checkout_terms_hash: 'prior' } }];
+      const { stripe, expired } = stripeFixture(sessions);
+      stripe.checkout.sessions.create = async (params: typeof sessions[number]) => {
+        const id = 'session-' + sessions.length;
+        const session = { id, status: 'open', payment_status: 'unpaid', ui_mode: params.ui_mode,
+          metadata: params.metadata, client_secret: 'secret-' + id };
+        sessions.push(session);
+        return session;
+      };
+      const selectHsa = (link: 'auto' | 'never' = 'never') => createCheckoutForLockedInvoice(db.pool, stripe, invoice.id,
+        { total: invoice.total, hsa: true }, { ui_mode: 'elements', wallet_options: { link: { display: link } },
+          metadata: { invoice_id: invoice.id, selected_payment_method: 'hsa' } });
+      const hsa = await selectHsa();
+      assert.deepEqual(expired, ['prior']);
+      assert.equal((await selectHsa()).id, hsa.id, 'reopening the same unpaid HSA form reuses the session');
+      await assert.rejects(createCheckoutForLockedInvoice(db.pool, stripe, invoice.id, { total: invoice.total, wallet: true },
+        { ui_mode: 'elements', metadata: { invoice_id: invoice.id } }));
+      assert.equal(db.row().stripe_checkout_session_id, hsa.id);
+      assert.equal(sessions.length, 2);
+      assert.deepEqual(expired, ['prior']);
+      const link = await selectHsa('auto');
+      assert.notEqual(link.id, hsa.id);
+      assert.equal((await selectHsa('auto')).id, link.id);
+      assert.deepEqual(expired, ['prior', hsa.id]);
+      const fresh = await selectHsa('never');
+      assert.notEqual(fresh.id, link.id);
+      assert.deepEqual(expired, ['prior', hsa.id, link.id]);
+      const active = sessions.find(session => session.id === fresh.id)!;
+      active.status = 'complete';
+      active.payment_status = 'paid';
+      await assert.rejects(selectHsa('auto'), /completed or processing/);
+      assert.equal(sessions.length, 4);
+    });
+  }
+});
+
 test('Stripe rejects invalid native parameters without blocking a later hosted checkout', async () => {
   const f = poolFixture({ ...invoice, accept_wallet: true });
   const { stripe } = stripeFixture([]);

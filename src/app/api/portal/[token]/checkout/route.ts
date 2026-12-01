@@ -24,8 +24,12 @@ export async function POST(
     const { payment_method } = body;
     const useHsa = payment_method === 'hsa';
 
-    const directWallet = body.ui_mode === 'elements';
-    if (body.ui_mode !== undefined && (!directWallet || payment_method !== 'wallet')) {
+    const useElements = body.ui_mode === 'elements';
+    const useHsaLink = body.hsa_wallet === 'link';
+    if (body.hsa_wallet !== undefined && (!useHsaLink || !useHsa || !useElements)) {
+      return NextResponse.json({ error: 'Unsupported HSA wallet selection.' }, { status: 400 });
+    }
+    if (body.ui_mode !== undefined && (!useElements || (!useHsa && payment_method !== 'wallet'))) {
       return NextResponse.json({ error: 'Unsupported checkout mode.' }, { status: 400 });
     }
 
@@ -36,6 +40,9 @@ export async function POST(
 
     if (useHsa && additionalCents > 0) {
       return NextResponse.json({ error: 'HSA checkout only accepts the invoice balance. Remove the optional additional payment.' }, { status: 400 });
+    }
+    if (useHsa && !useElements) {
+      return NextResponse.json({ error: 'Refresh the invoice to enter your HSA card.' }, { status: 409 });
     }
 
     const dbClient = createDatabaseClient();
@@ -125,10 +132,10 @@ export async function POST(
     }
 
     const amountCents = balanceCents + surchargeCents + additionalCents;
-    if (directWallet && (!Number.isSafeInteger(body.expected_total_cents) || body.expected_total_cents <= 0)) {
-      return NextResponse.json({ error: 'An expected wallet total in whole cents is required.' }, { status: 400 });
+    if (useElements && (!Number.isSafeInteger(body.expected_total_cents) || body.expected_total_cents <= 0)) {
+      return NextResponse.json({ error: 'An expected payment total in whole cents is required.' }, { status: 400 });
     }
-    if (directWallet && body.expected_total_cents !== amountCents) {
+    if (useElements && body.expected_total_cents !== amountCents) {
       return NextResponse.json({ error: 'The payment total changed. Refresh the invoice before paying.' }, { status: 409 });
     }
 
@@ -138,7 +145,7 @@ export async function POST(
     const client = Array.isArray(invoice.clients) ? invoice.clients[0] : invoice.clients;
     let stripeCustomerId = client?.stripe_customer_id || null;
 
-    if (!stripeCustomerId && client) {
+    if (!useHsa && !stripeCustomerId && client) {
       // Create a new Stripe Customer
       const customer = await stripe.customers.create({
         name: client.name || undefined,
@@ -208,6 +215,7 @@ export async function POST(
     const paymentMetadata = {
       invoice_id: invoice.id,
       ...(useHsa ? { selected_payment_method: 'hsa' } : {}),
+      ...(useHsaLink ? { hsa_wallet: 'link' } : {}),
       portal_token: portalToken,
       surcharge_amount: String(surchargeAmount),
       additional_payment_cents: String(additionalCents),
@@ -215,11 +223,13 @@ export async function POST(
     // ── Create Stripe Checkout Session ───────────────────────────────────
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       payment_method_types: paymentMethods,
-      ...(useHsa ? { custom_text: { submit: { message: 'Please use your HSA card to pay for eligible expenses.' } } } : {}),
       mode: 'payment',
-      customer: stripeCustomerId || undefined,
+      ...(useHsa ? {
+        customer_email: client?.email || undefined,
+        wallet_options: { link: { display: useHsaLink ? 'auto' : 'never' } },
+      } : { customer: stripeCustomerId || undefined }),
       line_items: stripeLineItems,
-      ...(directWallet ? {
+      ...(useElements ? {
         ui_mode: 'elements',
         return_url: `${appUrl}/portal/${portalToken}?payment=success`,
       } : {
@@ -242,10 +252,10 @@ export async function POST(
     const session = await createCheckoutForLockedInvoice(getDatabasePool(), stripe, invoice.id,
       { portalToken, total: invoice.total, wallet: payment_method === 'wallet', hsa: useHsa }, sessionParams, { surchargeAmount });
 
-    if (directWallet && (!session.client_secret || session.amount_total !== amountCents)) {
-      throw new InvoicePaymentConflict('Stripe could not confirm the reviewed wallet total. Refresh the invoice.');
+    if (useElements && (!session.client_secret || session.amount_total !== amountCents)) {
+      throw new InvoicePaymentConflict('Stripe could not confirm the reviewed payment total. Refresh the invoice.');
     }
-    return NextResponse.json(directWallet ? { clientSecret: session.client_secret, amountCents } : { url: session.url },
+    return NextResponse.json(useElements ? { clientSecret: session.client_secret, amountCents } : { url: session.url },
       { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
     if (err instanceof InvoicePaymentConflict) return NextResponse.json({ error: err.message }, { status: 409 });

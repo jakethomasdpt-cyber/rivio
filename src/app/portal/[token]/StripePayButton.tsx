@@ -16,14 +16,14 @@ interface StripePayButtonProps {
   additionalPaymentCents: number;
   onProcessingChange: (processing: boolean) => void;
   surcharge?: SurchargeInfo;
-  method?: 'card' | 'hsa';
+  onEnterHsa?: (mode: 'new' | 'link') => void;
 }
 
-export default function StripePayButton({ portalToken, total, additionalPaymentCents, onProcessingChange, surcharge, method = 'card' }: StripePayButtonProps) {
+export default function StripePayButton({ portalToken, total, additionalPaymentCents, onProcessingChange, surcharge, onEnterHsa }: StripePayButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const hsa = method === 'hsa';
+  const hsa = Boolean(onEnterHsa);
   const hasSurcharge = !hsa && surcharge?.enabled && surcharge.amount > 0;
   const totalWithSurcharge = hasSurcharge ? total + surcharge.amount : total;
 
@@ -36,7 +36,7 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
       const res = await fetch(`/api/portal/${portalToken}/checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ additional_payment_cents: additionalPaymentCents, payment_method: method }),
+        body: JSON.stringify({ additional_payment_cents: additionalPaymentCents, payment_method: 'card' }),
       });
 
       if (!res.ok) {
@@ -56,7 +56,7 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:flex sm:gap-4">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:flex sm:flex-wrap sm:gap-4">
         <div className="flex size-9 shrink-0 sm:size-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950">
           <svg aria-hidden="true" className="h-5 w-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={hsa
@@ -74,7 +74,7 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
             )}
           </div>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            {hsa ? 'Use your HSA card for eligible medical expenses. No processing fee.' : 'Visa, Mastercard, Amex — secured by Stripe'}
+            {hsa ? 'Enter your HSA card details for eligible medical expenses. No processing fee.' : 'Visa, Mastercard, Amex — secured by Stripe'}
           </p>
           {hsa && additionalPaymentCents > 0 && (
             <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">Remove the optional additional payment to use your HSA card.</p>
@@ -89,8 +89,9 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
           )}
         </div>
         <button
-          aria-label={hsa ? `Pay ${formatCurrency(total)} with HSA card` : undefined}
-          onClick={handlePay}
+          type="button"
+          aria-label={hsa ? `Enter HSA card for ${formatCurrency(total)}` : undefined}
+          onClick={onEnterHsa ? () => onEnterHsa('new') : handlePay}
           disabled={loading || (hsa && additionalPaymentCents > 0)}
           className="col-span-full inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-500"
         >
@@ -103,9 +104,15 @@ export default function StripePayButton({ portalToken, total, additionalPaymentC
               Processing…
             </>
           ) : (
-            <>Pay {formatCurrency(hasSurcharge ? totalWithSurcharge : total)}</>
+            hsa ? 'Enter HSA card' : <>Pay {formatCurrency(hasSurcharge ? totalWithSurcharge : total)}</>
           )}
         </button>
+        {onEnterHsa && (
+          <button type="button" onClick={() => onEnterHsa('link')} disabled={additionalPaymentCents > 0}
+            className="col-span-full min-h-11 rounded-lg border border-blue-600 px-4 text-sm font-semibold text-blue-700 disabled:opacity-50 dark:text-blue-300">
+            Use or save an HSA card with Link
+          </button>
+        )}
       </div>
     </div>
   );
