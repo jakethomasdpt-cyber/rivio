@@ -3,14 +3,14 @@ import Stripe from 'stripe';
 import { getDatabasePool } from '@/lib/database';
 import { parseRefundLookup, RefundRequestError } from '@/lib/vedaCardRefund';
 import { getVedaCardRefundStatus } from '@/lib/vedaCardRefundStatus';
-import { authenticateVedaRequest, resolveVedaMerchantTenant } from '@/lib/vedaIntegration';
+import { authenticateVedaRequest, resolveVedaTenant } from '@/lib/vedaIntegration';
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateVedaRequest(request);
   if (!auth.ok) return auth.response;
   try {
     const input = parseRefundLookup(auth.body);
-    const tenant = await resolveVedaMerchantTenant(input.vedaOrganizationId,true);
+    const tenant = await resolveVedaTenant(input.vedaOrganizationId);
     if (!tenant) return NextResponse.json({ error: 'Active Veda organization mapping required.' }, { status: 403 });
     const result = await getVedaCardRefundStatus(getDatabasePool(), stripeAccount =>
       new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2026-03-25.dahlia', stripeAccount }), tenant.user_id, input);

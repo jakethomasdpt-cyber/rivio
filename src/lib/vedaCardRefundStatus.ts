@@ -5,6 +5,10 @@ import { RefundRequestError, verifiedCardCharge, type RefundLookup } from './ved
 type PaymentReceipt = { id: string; principal: number; fee: number | null; extra: number | null };
 type InvoicePayment = {
   merchant: string | null;
+  has_merchant_mapping: boolean;
+  verified_mapping: boolean;
+  mapped_platform: boolean;
+  mapped_account: string | null;
   stripe_payment_intent_id: string | null;
   stripe_checkout_session_id: string | null;
   payments: PaymentReceipt[];
@@ -59,17 +63,30 @@ export async function getVedaCardRefundStatus(pool: Pool, stripeForAccount: (acc
   // Before merchant routing was introduced, all Rivio charges used the platform account.
   const { rows: [invoice] } = await pool.query<InvoicePayment>(
     `SELECT i.stripe_payment_intent_id, i.stripe_checkout_session_id,
-      CASE WHEN to_jsonb(i) ? 'veda_stripe_merchant' THEN to_jsonb(i)->>'veda_stripe_merchant' ELSE 'platform' END AS merchant,
+      to_jsonb(i)->>'veda_stripe_merchant' AS merchant,
+      to_jsonb(m) ? 'stripe_platform_merchant' AS has_merchant_mapping,
+      (to_jsonb(m)->>'merchant_verified_at') IS NOT NULL AS verified_mapping,
+      COALESCE((to_jsonb(m)->>'stripe_platform_merchant')::boolean, false) AS mapped_platform,
+      to_jsonb(m)->>'stripe_account_id' AS mapped_account,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.processor_payment_id, 'principal',a.amount_cents,
         'fee',a.metadata->'surchargeCents', 'extra',a.metadata->'additionalPaymentCents'))
         FROM public.payment_attempts a WHERE a.invoice_id = i.id AND a.payment_processor = 'stripe'
           AND a.status IN ('succeeded','refunded') AND a.processor_payment_id IS NOT NULL), '[]'::jsonb) AS payments
-      FROM public.invoices i WHERE i.id=$1 AND i.user_id=$2 AND i.veda_organization_id=$3
+      FROM public.invoices i JOIN public.veda_organization_mappings m
+        ON m.veda_organization_id=i.veda_organization_id AND m.user_id=i.user_id AND m.is_active AND m.deleted_at IS NULL
+      WHERE i.id=$1 AND i.user_id=$2 AND i.veda_organization_id=$3
         AND i.veda_patient_id=$4 AND i.veda_invoice_id=$5`,
     [rivioInvoiceId, userId, vedaOrganizationId, vedaPatientId, vedaInvoiceId]);
   if (!invoice) throw new RefundRequestError('Original invoice not found for this patient.', 404);
-  if (invoice.merchant !== 'platform' && !/^acct_[A-Za-z0-9]+$/.test(invoice.merchant ?? '')) throw manualReview();
-  const stripe = stripeForAccount(invoice.merchant === 'platform' ? undefined : invoice.merchant!);
+  // Old deployments only had the authenticated platform workspace. After merchant routing
+  // is installed, a missing invoice snapshot can only recover to its verified platform mapping.
+  const platform = (invoice.merchant === null || invoice.merchant === 'platform') &&
+    (!invoice.has_merchant_mapping || (invoice.verified_mapping && invoice.mapped_platform && !invoice.mapped_account));
+  if (!platform && !(invoice.has_merchant_mapping && invoice.verified_mapping && !invoice.mapped_platform &&
+    invoice.merchant && /^acct_[A-Za-z0-9]+$/.test(invoice.merchant) && invoice.merchant === invoice.mapped_account)) {
+    throw manualReview();
+  }
+  const stripe = stripeForAccount(platform ? undefined : invoice.merchant!);
 
   const tracked = new Set([invoice.stripe_payment_intent_id, invoice.stripe_checkout_session_id, ...invoice.payments.map(r => r.id)]
     .filter((id): id is string => typeof id === 'string' && /^(cs|pi)_[a-zA-Z0-9_]+$/.test(id)));

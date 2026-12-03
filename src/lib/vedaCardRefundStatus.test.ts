@@ -10,7 +10,8 @@ const scope = {
 };
 
 function fixture(principalCents = 15000, feeCents = 450) {
-  const row = { total: String(principalCents / 100), surcharge_amount: String(feeCents / 100), merchant: 'platform',
+  const row = { total: String(principalCents / 100), surcharge_amount: String(feeCents / 100), merchant: 'platform' as string | null,
+    has_merchant_mapping: true, verified_mapping: true, mapped_platform: true, mapped_account: null as string | null,
     stripe_payment_intent_id: 'pi_original', stripe_checkout_session_id: 'cs_original', payments: [{ id: 'pi_original', principal: principalCents, fee: feeCents as number | null, extra: 0 as number | null }] };
   const metadata: Record<string, string> = { invoice_id: scope.rivioInvoiceId, surcharge_amount: row.surcharge_amount, additional_payment_cents: '0' };
   const charge = { id: 'ch_original', currency: 'usd', paid: true, captured: true, amount_captured: principalCents + feeCents,
@@ -111,7 +112,8 @@ test('rejects unrelated identities and ambiguous payments or refund allocations'
 
 test('treats an absence of completed refunds as empty and queries only the invoice merchant', async () => {
   const f = fixture();
-  f.row.merchant = 'acct_otherClinic';
+  f.row.merchant = f.row.mapped_account = 'acct_otherClinic';
+  f.row.mapped_platform = false;
   f.refund.status = 'pending';
   assert.deepEqual((await f.run()).refunds, []);
   assert.deepEqual(f.accounts, ['acct_otherClinic']);
@@ -120,4 +122,25 @@ test('treats an absence of completed refunds as empty and queries only the invoi
   assert.equal(f.accounts.length, 1);
   assert.equal(parseRefundLookup(scope).processorPaymentId, undefined);
   assert.throws(() => parseRefundLookup({ ...scope, processorPaymentId: 'ch_unknown' }), /Invalid original/);
+});
+
+test('historical platform charges accept missing snapshots only for a verified platform or the original legacy mapping', async () => {
+  const f = fixture();
+  f.row.merchant = null;
+  await f.run();
+  f.row.verified_mapping = false;
+  await assert.rejects(f.run(), /manual review/);
+  f.row.has_merchant_mapping = false;
+  await f.run();
+  assert.deepEqual(f.accounts, [undefined, undefined]);
+  f.row.has_merchant_mapping = true;
+  f.row.verified_mapping = true;
+  f.row.mapped_account = 'acct_changed';
+  f.row.mapped_platform = false;
+  await assert.rejects(f.run(), /manual review/);
+  f.row.merchant = 'platform';
+  await assert.rejects(f.run(), /manual review/);
+  f.row.merchant = 'acct_different';
+  await assert.rejects(f.run(), /manual review/);
+  assert.equal(f.accounts.length, 2);
 });
