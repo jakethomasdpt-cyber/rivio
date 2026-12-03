@@ -55,9 +55,6 @@ export default function HsaCardForm({ portalToken, amountCents, onCancel }: {
     async function initialize() {
       const key = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
       if (!key) throw new Error('HSA or FSA card entry is unavailable. Please try again later.');
-      const stripe = await loadStripe(key);
-      if (controller.signal.aborted) return;
-      if (!stripe) throw new Error('Secure card entry could not load. Please try again.');
       const response = await fetch(`/api${portalPath}/checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -72,6 +69,9 @@ export default function HsaCardForm({ portalToken, amountCents, onCancel }: {
       if (typeof body.clientSecret !== 'string' || !body.clientSecret || body.amountCents !== amountCents) {
         throw new Error('The checkout total changed. Refresh your invoice before paying.');
       }
+      const stripe = await loadStripe(key, body.stripeAccount ? { stripeAccount: body.stripeAccount } : undefined);
+      if (controller.signal.aborted) return;
+      if (!stripe) throw new Error('Secure card entry could not load. Please try again.');
       const checkout = stripe.initCheckoutElementsSdk({
         clientSecret: body.clientSecret,
         elementsOptions: { savedPaymentMethod: { enableRedisplay: 'never', enableSave: 'never' } },

@@ -46,9 +46,6 @@ export default function WalletPayButton({ portalToken, total, additionalPaymentC
         nativeUnavailable();
         return;
       }
-      const stripe = await loadStripe(key);
-      if (controller.signal.aborted) return;
-      if (!stripe) throw new Error('Stripe did not load.');
 
       const response = await fetch(`/api/portal/${encodeURIComponent(portalToken)}/checkout`, {
         method: 'POST',
@@ -65,6 +62,9 @@ export default function WalletPayButton({ portalToken, total, additionalPaymentC
       if (typeof session.clientSecret !== 'string' || !session.clientSecret || session.amountCents !== amountCents) {
         throw new Error('Wallet checkout total changed.');
       }
+      const stripe = await loadStripe(key, session.stripeAccount ? { stripeAccount: session.stripeAccount } : undefined);
+      if (controller.signal.aborted) return;
+      if (!stripe) throw new Error('Stripe did not load.');
       const checkout = stripe.initCheckoutElementsSdk({ clientSecret: session.clientSecret });
       const result = await checkout.loadActions();
       if (controller.signal.aborted) return;

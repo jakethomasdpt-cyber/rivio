@@ -1,3 +1,5 @@
+import { hostedEventMatches } from '@/lib/vedaCardSettlement';
+import { manualCardWebhook, stripeForMerchant } from '@/lib/vedaCardCharge';
 import { invoiceBranding } from '@/lib/integrationBranding';
 import { checkoutReceipt, type CheckoutReceipt } from '@/lib/checkoutReceipt';
 import { withLockedInvoice } from '@/lib/invoicePaymentSafety';
@@ -240,8 +242,9 @@ async function markInvoicePaid({
   const vedaPaymentMethod = mapStripePaymentMethod(paymentMethodType);
   const receipt = await withLockedInvoice(getDatabasePool(), invoiceId, async (client, invoice) => {
     if (invoice.status === 'paid') return null;
-    const principalCents = dollarsToCents(invoice.total);
-    const receipt = checkoutReceipt(principalCents, receivedCents, metadata);
+    const principalCents = dollarsToCents(invoice.total) - dollarsToCents(invoice.paid_amount);
+    const receipt = { ...checkoutReceipt(principalCents, receivedCents, metadata), principalCents };
+    if (receivedCents !== principalCents + receipt.surchargeCents + receipt.additionalPaymentCents) throw new Error('Incorrect hosted settlement amount.');
     await client.query(`UPDATE public.invoices SET status='paid', paid_date=$2, paid_amount=total,
       payment_method='stripe', stripe_checkout_session_id=COALESCE($3, stripe_checkout_session_id),
       stripe_payment_intent_id=COALESCE($4, stripe_payment_intent_id), surcharge_amount=$5, updated_at=$6
@@ -393,32 +396,34 @@ async function markInvoicePaid({
 
 export async function POST(request: NextRequest) {
   try {
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-    if (!webhookSecret || webhookSecret === 'your_webhook_secret') {
-      console.error('[webhook] STRIPE_WEBHOOK_SECRET not configured');
-      return NextResponse.json({ error: 'Webhook not configured' }, { status: 500 });
-    }
-
     const body = await request.text();
     const signature = request.headers.get('stripe-signature');
-
-    if (!signature) {
-      return NextResponse.json({ error: 'Missing stripe-signature header' }, { status: 400 });
+    if (!signature) return NextResponse.json({error:'Missing signature'},{status:400});
+    const stripe = stripeForMerchant('platform');
+    let event: Stripe.Event | undefined;
+    const secrets = [process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_CONNECT_WEBHOOK_SECRET].filter(Boolean);
+    if (!secrets.length) return NextResponse.json({error:'Webhook not configured'},{status:500});
+    for (const secret of secrets) {
+      try { event = stripe.webhooks.constructEvent(body,signature,secret!); break; } catch { /* Try the other signed endpoint. */ }
     }
-
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-      apiVersion: '2026-03-25.dahlia' as const,
+    if (!event) return NextResponse.json({error:'Invalid signature'},{status:400});
+    const account = event.account || 'platform';
+    const object = event.data.object as { id: string; metadata?: Record<string,string>; currency?: string };
+    const invoiceId = object.metadata?.invoice_id;
+    if (!invoiceId || object.currency !== 'usd') return NextResponse.json({received:true});
+    if (event.type.startsWith('payment_intent.') && object.metadata?.operationId) {
+      await manualCardWebhook(account,event.data.object as Stripe.PaymentIntent);
+      return NextResponse.json({received:true});
+    }
+    // Connected accounts can set metadata on their own Stripe objects. Bind the signed
+    // event account and object to the invoice links that Rivio actually created.
+    const { rows } = await getDatabasePool().query(`SELECT veda_organization_id,veda_stripe_merchant,stripe_checkout_session_id,stripe_payment_intent_id
+      FROM public.invoices WHERE id::text=$1`, [invoiceId]);
+    const matches = await hostedEventMatches(event.type, object.id, account, rows[0], async sessionId => {
+      const session = await stripeForMerchant(account).checkout.sessions.retrieve(sessionId);
+      return typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id ?? null;
     });
-
-    let event: Stripe.Event;
-    try {
-      event = stripe.webhooks.constructEvent(Buffer.from(body), signature, webhookSecret);
-    } catch (err) {
-      console.error('[webhook] Signature verification failed:', err);
-      return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
-    }
-
-    console.log(`[webhook] Received event: ${event.type}`);
+    if (!matches) return NextResponse.json({received:true});
 
     // ── checkout.session.completed ──────────────────────────────────────────
     // Fires immediately when Stripe Checkout is completed (card payments).
@@ -441,7 +446,7 @@ export async function POST(request: NextRequest) {
 
       // For ACH, only mark paid if payment_status is 'paid' (funds cleared)
       // Otherwise wait for payment_intent.succeeded
-      if (paymentMethodType === 'us_bank_account' && session.payment_status !== 'paid') {
+      if (session.payment_status !== 'paid') {
         console.log('[webhook] ACH session complete but payment_status is pending — waiting for payment_intent.succeeded');
         return NextResponse.json({ received: true });
       }
@@ -457,7 +462,7 @@ export async function POST(request: NextRequest) {
 
       // Ensure stripe_customer_id is saved to the client record
       // (backup for the checkout endpoint's create-customer flow)
-      if (session.customer) {
+      if (session.customer && account === 'platform') {
         const dbClient = createDatabaseClient();
         const { data: inv } = await dbClient
           .from('invoices')
@@ -529,10 +534,11 @@ export async function POST(request: NextRequest) {
 
       const { data: invoice } = await dbClient
         .from('invoices')
-        .select('total')
+        .select('total,status')
         .eq('id', invoiceId)
         .single();
 
+      if (invoice?.status === 'paid') return NextResponse.json({received:true});
       await dbClient.from('payment_attempts').upsert(
         {
           invoice_id: invoiceId,

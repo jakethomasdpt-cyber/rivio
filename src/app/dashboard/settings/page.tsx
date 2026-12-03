@@ -144,6 +144,7 @@ export default function SettingsPage() {
     webhookBaseUrl: '',
     notes: '',
   });
+  const [pairingCode, setPairingCode] = useState('');
   const [vedaLoading, setVedaLoading] = useState(true);
   const [vedaSaving, setVedaSaving] = useState(false);
   const [vedaMessage, setVedaMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -791,14 +792,9 @@ export default function SettingsPage() {
                       ) : (
                         <Badge variant="default">Not connected</Badge>
                       )}
-                      {vedaState?.isAllowedWorkspace ? (
-                        <Badge variant="info">Physical Therapy 365 only</Badge>
-                      ) : (
-                        <Badge variant="danger">Wrong workspace</Badge>
-                      )}
                     </div>
                     <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                      This integration is locked to the Physical Therapy 365 Rivio organization.
+                      Connect your practice to accept patient card payments in the EMR.
                     </p>
                   </div>
                 </div>
@@ -830,19 +826,26 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            {!vedaLoading && vedaState && !vedaState.isAllowedWorkspace && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/50 dark:bg-amber-950/30">
-                <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                  Veda EMR cannot be connected from this workspace.
-                </p>
-                <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
-                  Current workspace: {vedaState.workspace?.business_name || 'Unknown'}. Required workspace: {vedaState.config.allowedRivioOrganizationName}.
-                </p>
-              </div>
-            )}
+            <section id="practice-card-payments" className="space-y-3 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+              <h3 className="font-semibold">Connect a practice for card payments</h3>
+              <p className="text-sm text-slate-500">Enter this single-use code in the practice’s EMR under Settings → Payment methods. It expires in 10 minutes.</p>
+              <Button variant="outline" disabled={vedaSaving} onClick={async () => {
+                setVedaSaving(true);
+                setPairingCode('');
+                try {
+                  const response = await fetch('/api/settings/integrations/veda/pairing-code', { method: 'POST' });
+                  const body = await response.json();
+                  if (!response.ok) throw new Error(body.error || 'Could not create a connection code.');
+                  setPairingCode(body.code);
+                } catch (error) {
+                  showVedaMessage('error', error instanceof Error ? error.message : 'Could not create a connection code.');
+                } finally { setVedaSaving(false); }
+              }}>Generate connection code</Button>
+              {pairingCode && <output className="block select-all break-all font-mono" aria-live="polite">{pairingCode}</output>}
+            </section>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="space-y-4 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+              {vedaState?.isAllowedWorkspace && vedaState.connections[0] && (<div className="space-y-4 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-5 w-5 text-slate-500" />
                   <h3 className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-700 dark:text-slate-300">
@@ -888,7 +891,7 @@ export default function SettingsPage() {
                   <Save className="h-4 w-4" />
                   {vedaState?.connections?.[0] ? 'Save Integration' : 'Connect Veda'}
                 </Button>
-              </div>
+              </div>)}
 
               <div className="space-y-4 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
                 <div className="flex items-center gap-2">

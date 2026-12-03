@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import Stripe from 'stripe';
+import { stripeForInvoice } from '@/lib/invoiceMerchant';
 import { getDatabasePool } from '@/lib/database';
 import { cancellationSafetyInstalled, assertInvoiceUnpaid, assertNoRecordedPayments, expireInvoiceCheckoutSessions, InvoicePaymentConflict, withLockedInvoice } from '@/lib/invoicePaymentSafety';
 import { authenticateVedaRequest, emitVedaInvoiceEvent, getIdempotentResponse, storeIdempotentResponse } from '@/lib/vedaIntegration';
@@ -17,7 +17,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (cached) return cached;
   try {
     if (!await cancellationSafetyInstalled(getDatabasePool())) throw new InvoicePaymentConflict('Safe cancellation is not installed.');
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2026-03-25.dahlia' as const });
     const responseBody = await withLockedInvoice(getDatabasePool(), rivioInvoiceId, async (client, invoice) => {
       if (!invoice.veda_organization_id || auth.body.vedaOrganizationId !== invoice.veda_organization_id
         || auth.body.vedaInvoiceId !== invoice.veda_invoice_id) {
@@ -25,6 +24,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
       assertInvoiceUnpaid(invoice);
       await assertNoRecordedPayments(client, invoice.id);
+      const active = await client.query("SELECT 1 FROM public.veda_card_operations WHERE invoice_id=$1 AND status='processing' LIMIT 1", [invoice.id]);
+      if (active.rowCount) throw new InvoicePaymentConflict('A card payment is being confirmed.');
+      const { stripe } = await stripeForInvoice(invoice);
       await expireInvoiceCheckoutSessions(stripe, invoice);
       // Remote session expiration must succeed before local cancellation is committed.
       const result = await client.query(`UPDATE public.invoices SET status = 'cancelled', voided_at = COALESCE(voided_at, now())

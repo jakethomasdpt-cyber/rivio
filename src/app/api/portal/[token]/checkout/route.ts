@@ -1,4 +1,5 @@
-import { invoiceSurchargeCents, MAX_CHECKOUT_CENTS } from '@/lib/portalPaymentAmounts';
+import { stripeForInvoice } from '@/lib/invoiceMerchant';
+import { invoiceBalanceCents, invoiceSurchargeCents, MAX_CHECKOUT_CENTS } from '@/lib/portalPaymentAmounts';
 import { invoiceBranding, brandInvoiceItems } from '@/lib/integrationBranding';
 import { createCheckoutForLockedInvoice, InvoicePaymentConflict } from '@/lib/invoicePaymentSafety';
 import { getDatabasePool, createDatabaseClient } from '@/lib/database';
@@ -107,9 +108,7 @@ export async function POST(
       .single();
     const { workspace } = await invoiceBranding(dbClient, invoice, rawWorkspace);
 
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-      apiVersion: '2026-03-25.dahlia' as const,
-    });
+    const { stripe, stripeAccount } = await stripeForInvoice(invoice);
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -125,9 +124,9 @@ export async function POST(
 
     const surchargeRate = Number(workspace?.card_surcharge_rate) || 0;
     const surchargeLabel = workspace?.surcharge_label || 'Processing fee';
-    const balanceCents = Math.round(Number(invoice.total) * 100);
+    const balanceCents = invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount || 0));
     const surchargeCents = !useAch && !useHsa && workspace?.surcharge_enabled !== false && surchargeRate > 0
-      ? invoiceSurchargeCents(Number(invoice.total), surchargeRate) : 0;
+      ? invoiceSurchargeCents(balanceCents / 100, surchargeRate) : 0;
     const surchargeAmount = surchargeCents / 100;
     if (balanceCents + surchargeCents + additionalCents > MAX_CHECKOUT_CENTS) {
       return NextResponse.json({ error: 'The checkout total exceeds the maximum payment amount.' }, { status: 400 });
@@ -145,7 +144,7 @@ export async function POST(
     // Reuse existing Stripe Customer for returning clients, or create one.
     // This enables saved payment methods for future invoices.
     const client = Array.isArray(invoice.clients) ? invoice.clients[0] : invoice.clients;
-    let stripeCustomerId = client?.stripe_customer_id || null;
+    let stripeCustomerId = stripeAccount ? null : client?.stripe_customer_id || null;
 
     if (!useHsa && !stripeCustomerId && client) {
       // Create a new Stripe Customer
@@ -160,7 +159,7 @@ export async function POST(
       stripeCustomerId = customer.id;
 
       // Save Stripe Customer ID back to client record
-      await dbClient
+      if (!stripeAccount) await dbClient
         .from('clients')
         .update({ stripe_customer_id: customer.id })
         .eq('id', client.id);
@@ -251,12 +250,12 @@ export async function POST(
     }
 
     const session = await createCheckoutForLockedInvoice(getDatabasePool(), stripe, invoice.id,
-      { portalToken, total: invoice.total, wallet: payment_method === 'wallet', hsa: useHsa }, sessionParams, { surchargeAmount });
+      { portalToken, total: invoice.total, paidAmount: invoice.paid_amount, wallet: payment_method === 'wallet', hsa: useHsa }, sessionParams, { surchargeAmount });
 
     if (useElements && (!session.client_secret || session.amount_total !== amountCents)) {
       throw new InvoicePaymentConflict('Stripe could not confirm the reviewed payment total. Refresh the invoice.');
     }
-    return NextResponse.json(useElements ? { clientSecret: session.client_secret, amountCents } : { url: session.url },
+    return NextResponse.json(useElements ? { clientSecret: session.client_secret, amountCents, stripeAccount } : { url: session.url },
       { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
     if (err instanceof InvoicePaymentConflict) return NextResponse.json({ error: err.message }, { status: 409 });

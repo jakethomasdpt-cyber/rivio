@@ -1,5 +1,5 @@
 import { getVedaInvoicePaymentOptions } from '@/lib/getVedaInvoicePaymentOptions';
-import { invoiceSurchargeCents } from '@/lib/portalPaymentAmounts';
+import { invoiceBalanceCents, invoiceSurchargeCents } from '@/lib/portalPaymentAmounts';
 import { invoiceBranding, brandInvoiceItems } from '@/lib/integrationBranding';
 import { createDatabaseClient } from '@/lib/database';
 import { NextRequest, NextResponse } from 'next/server';
@@ -62,7 +62,7 @@ export async function GET(
           status: 'viewed',
           viewed_at: now,
         })
-        .eq('id', invoice.id);
+        .eq('id', invoice.id).eq('status', 'sent');
 
       // Create timeline event
       await dbClient.from('timeline_events').insert([
@@ -105,14 +105,14 @@ export async function GET(
     const surchargeRate = Number(workspace?.card_surcharge_rate) || 0;
     const surchargeLabel = workspace?.surcharge_label || 'Processing fee';
     const surchargeAmount = surchargeEnabled && surchargeRate > 0
-      ? invoiceSurchargeCents(Number(invoice.total), surchargeRate) / 100
+      ? invoiceSurchargeCents(invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount || 0)) / 100, surchargeRate) / 100
       : 0;
 
     // Get client's Stripe Customer ID to check for saved payment methods
     const client = Array.isArray(invoice.clients) ? invoice.clients[0] : invoice.clients;
     let savedPaymentMethods: { id: string; type: string; last4?: string; bank_name?: string }[] = [];
 
-    if (client?.stripe_customer_id && process.env.STRIPE_SECRET_KEY) {
+    if ((!invoice.veda_organization_id || invoice.veda_stripe_merchant === 'platform') && client?.stripe_customer_id && process.env.STRIPE_SECRET_KEY) {
       try {
         const Stripe = (await import('stripe')).default;
         const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -140,7 +140,7 @@ export async function GET(
       : undefined;
     return NextResponse.json({
       ...invoiceData,
-      ...(invoice.veda_organization_id ? { veda_metadata: undefined } : {}),
+      ...(invoice.veda_organization_id ? { veda_metadata: undefined, veda_stripe_merchant: undefined } : {}),
       vedaTransferOptions,
       receipt,
       client: client ?? null,

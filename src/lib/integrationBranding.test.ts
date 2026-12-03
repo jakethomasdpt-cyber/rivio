@@ -109,11 +109,16 @@ test('customer-facing routes use the shared branding resolver, including receipt
   }
   const receipt = readFileSync('src/app/api/stripe/webhook/route.ts', 'utf8');
   assert.match(receipt, /\.select\('[^']*veda_organization_id[^']*'\)/);
-  for (const route of ['veda/invoices', 'veda/payments/charge']) {
+  for (const route of ['veda/invoices']) {
     const source = readFileSync(`src/app/api/${route}/route.ts`, 'utf8');
     assert.match(source, /insertIntegrationInvoice\(dbClient,/);
     assert.match(source, /saveOrganizationName\(dbClient, tenant, body\.vedaOrganizationName\)/);
     assert.doesNotMatch(source, /provider: 'Veda EMR'/);
     assert.match(source, /invoiceNumber: (existing|existingInvoice)\.invoice_number/);
   }
+  const manual = readFileSync('src/lib/vedaCardCharge.ts', 'utf8');
+  assert.match(manual, /saveOrganizationName/);
+  assert.match(manual, /generateInvoiceNumber\(\)/);
+  assert.match(manual, /invoiceNumber: op\.invoice_number/);
+  assert.match(manual, /line.label,providerName/);
 });

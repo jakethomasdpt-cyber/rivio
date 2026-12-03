@@ -1,3 +1,4 @@
+import { invoiceBalanceCents } from '@/lib/portalPaymentAmounts';
 import type { VedaTransferOptions } from '@/lib/vedaInvoicePaymentOptions';
 import type { Metadata } from 'next';
 import { cache } from 'react';
@@ -14,7 +15,7 @@ type PageProps = {
   searchParams: Promise<{ payment?: string }>;
 };
 
-const fetchInvoice = cache(async (token: string): Promise<(Invoice & { vedaTransferOptions?: VedaTransferOptions; receipt?: CheckoutReceipt | null }) | null> => {
+const fetchInvoice = cache(async (token: string): Promise<(Invoice & { paid_amount?: number; vedaTransferOptions?: VedaTransferOptions; receipt?: CheckoutReceipt | null }) | null> => {
   try {
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
     const res = await fetch(`${baseUrl}/api/portal/${encodeURIComponent(token)}`, {
@@ -374,6 +375,12 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                     {formatCurrency(invoice.total)}
                   </span>
                 </div>
+                {Number(invoice.paid_amount) > 0 && invoice.status !== 'paid' && (
+                  <div className="flex justify-between font-semibold">
+                    <span>Remaining balance</span>
+                    <span>{formatCurrency(invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount)) / 100)}</span>
+                  </div>
+                )}
                 {invoice.receipt && (invoice.receipt.additionalPaymentCents > 0 || invoice.receipt.surchargeCents > 0) && (
                   <>
                     {invoice.receipt.additionalPaymentCents > 0 && (
@@ -404,7 +411,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
               <div className="space-y-3">
                 <OnlinePaymentOptions
                   portalToken={token}
-                  invoiceTotal={Number(invoice.total)}
+                  invoiceTotal={invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount || 0)) / 100}
                   allowAch={(invoice as any).accept_ach === true}
                   allowCard={(invoice as any).accept_credit_card !== false}
                   allowWallet={(invoice as any).accept_wallet === true}
@@ -424,7 +431,7 @@ export default async function PortalPage({ params, searchParams }: PageProps) {
                 {venmoHandle && (
                   <VenmoPayButton
                     venmoHandle={venmoHandle}
-                    amount={invoice.total}
+                    amount={invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount || 0)) / 100}
                     invoiceNumber={invoice.invoice_number}
                   />
                 )}

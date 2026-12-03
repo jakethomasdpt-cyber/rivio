@@ -103,75 +103,14 @@ export async function GET() {
   }
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const user = await getAuthUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const workspace = await getWorkspaceForUser(user.id);
-    if (!isPhysicalTherapy365Workspace(workspace?.business_name)) {
-      return NextResponse.json(
-        { error: `Veda EMR can only be connected from ${ALLOWED_VEDA_RIVIO_ORGANIZATION_NAME}.` },
-        { status: 403 }
-      );
-    }
-
-    const body = await request.json();
-    let publicName: string | undefined;
-    try {
-      publicName = organizationName(body.vedaOrganizationName);
-    } catch (error) {
-      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
-    }
-    const vedaOrganizationId = String(body.vedaOrganizationId || '').trim();
-    const displayName = String(body.displayName || 'Veda EMR').trim();
-    const webhookBaseUrl = String(body.webhookBaseUrl || '').trim();
-    const notes = String(body.notes || '').trim();
-
-    if (!vedaOrganizationId) {
-      return NextResponse.json({ error: 'Veda organization ID is required' }, { status: 400 });
-    }
-
-    const db = createDatabaseClient();
-    const { error } = await db.from('veda_organization_mappings').upsert(
-      {
-        veda_organization_id: vedaOrganizationId,
-        display_name: displayName || 'Veda EMR',
-        ...(publicName !== undefined ? { organization_name: publicName } : {}),
-        user_id: user.id,
-        workspace_id: workspace?.id,
-        webhook_base_url: webhookBaseUrl || process.env.VEDA_WEBHOOK_BASE_URL || null,
-        notes: notes || null,
-        is_active: true,
-        deleted_at: null,
-      },
-      { onConflict: 'veda_organization_id' }
-    );
-
-    if (error) {
-      console.error('Create Veda mapping error:', error);
-      return NextResponse.json({ error: 'Failed to save Veda connection' }, { status: 500 });
-    }
-
-    return NextResponse.json(await loadState(user.id), { status: 201 });
-  } catch (err) {
-    console.error('POST /api/settings/integrations/veda error:', err);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-  }
+export async function POST() {
+  return NextResponse.json({ error: 'Use a Rivio connection code in EMR Payment methods to link a practice.' }, { status: 409 });
 }
 
 export async function PATCH(request: NextRequest) {
   try {
     const user = await getAuthUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const workspace = await getWorkspaceForUser(user.id);
-    if (!isPhysicalTherapy365Workspace(workspace?.business_name)) {
-      return NextResponse.json(
-        { error: `Veda EMR can only be managed from ${ALLOWED_VEDA_RIVIO_ORGANIZATION_NAME}.` },
-        { status: 403 }
-      );
-    }
 
     const body = await request.json();
     let publicName: string | undefined;
@@ -189,7 +128,14 @@ export async function PATCH(request: NextRequest) {
     if (publicName !== undefined) updates.organization_name = publicName;
     if (typeof body.isActive === 'boolean') updates.is_active = body.isActive;
     if (typeof body.displayName === 'string') updates.display_name = body.displayName.trim() || 'Veda EMR';
-    if (typeof body.webhookBaseUrl === 'string') updates.webhook_base_url = body.webhookBaseUrl.trim() || null;
+    if (typeof body.webhookBaseUrl === 'string') {
+      const trustedBase = process.env.VEDA_WEBHOOK_BASE_URL?.replace(/\/$/, '');
+      const selectedBase = body.webhookBaseUrl.trim().replace(/\/$/, '');
+      if (selectedBase && selectedBase !== trustedBase) {
+        return NextResponse.json({ error: 'The webhook destination must match the configured EMR.' }, { status: 400 });
+      }
+      updates.webhook_base_url = selectedBase || null;
+    }
     if (typeof body.notes === 'string') updates.notes = body.notes.trim() || null;
 
     const db = createDatabaseClient();
@@ -216,14 +162,6 @@ export async function DELETE(request: NextRequest) {
   try {
     const user = await getAuthUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const workspace = await getWorkspaceForUser(user.id);
-    if (!isPhysicalTherapy365Workspace(workspace?.business_name)) {
-      return NextResponse.json(
-        { error: `Veda EMR can only be managed from ${ALLOWED_VEDA_RIVIO_ORGANIZATION_NAME}.` },
-        { status: 403 }
-      );
-    }
 
     const { searchParams } = new URL(request.url);
     const vedaOrganizationId = String(searchParams.get('vedaOrganizationId') || '').trim();

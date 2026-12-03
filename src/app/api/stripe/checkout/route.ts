@@ -1,3 +1,5 @@
+import { stripeForInvoice } from '@/lib/invoiceMerchant';
+import { invoiceBalanceCents } from '@/lib/portalPaymentAmounts';
 import { invoiceBranding } from '@/lib/integrationBranding';
 import { createAuthServerClient } from '@/lib/auth-server';
 import { createCheckoutForLockedInvoice, InvoicePaymentConflict } from '@/lib/invoicePaymentSafety';
@@ -60,9 +62,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Initialize Stripe
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-      apiVersion: '2026-03-25.dahlia' as const,
-    });
+    const { stripe } = await stripeForInvoice(invoice);
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
 
     // Create checkout session
     const session = await createCheckoutForLockedInvoice(getDatabasePool(), stripe, invoice_id,
-      { userId: user.id, total: invoice.total }, {
+      { userId: user.id, total: invoice.total, paidAmount: invoice.paid_amount }, {
       payment_method_types: paymentMethods,
       mode: 'payment',
       ...(invoice.accept_ach === true && {
@@ -84,7 +84,11 @@ export async function POST(request: NextRequest) {
           },
         },
       }),
-      line_items: items.map((item) => ({
+      line_items: Number(invoice.paid_amount) > 0 ? [{
+        price_data: { currency: 'usd', product_data: { name: 'Invoice balance' },
+          unit_amount: invoiceBalanceCents(Number(invoice.total), Number(invoice.paid_amount)) },
+        quantity: 1,
+      }] : items.map((item) => ({
         price_data: {
           currency: 'usd',
           product_data: {

@@ -13,3 +13,7 @@ export function parseAdditionalPayment(input: string): number | null {
 export function invoiceSurchargeCents(balance: number, rate: number) {
   return Math.round(Math.round(balance * 100) * rate / 100);
 }
+
+export function invoiceBalanceCents(total: number, paid: number = 0) {
+  return Math.max(0, Math.round(total * 100) - Math.round(paid * 100));
+}

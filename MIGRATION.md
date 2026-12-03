@@ -46,3 +46,9 @@ The complete final source snapshot is retained privately as `final-data.json`, w
 Validation included 14 passing unit tests, a production build, browser login and invoice display, PDF generation, account isolation, password reset/token reuse checks, session revocation, and a deployed signed Veda lookup confirming the original invoice amount and portal URL. Stripe and Resend credentials were checked with read-only provider requests; no real charge or test email was sent.
 
 Vercel can mask sensitive values when exporting environment settings. Never use those placeholders as credentials or copy them into another deployment. Local environment files are excluded from deployment uploads through `.vercelignore`.
+
+## Organization card processing
+
+Apply `database/006-veda-card-merchants.sql` and `database/007-veda-card-operations.sql` as the migration owner before deploying the card routes. Verify the historical platform merchant mapping for Physical Therapy 365. Each additional practice pairs a Rivio workspace using a one-time code, then completes Stripe Connect onboarding in the EMR. Keep the platform and connected-account webhook signing secrets configured for their respective Stripe event destinations.
+
+Run the isolated two-practice exercise from Rivio with `PGLITE_MODULE=/path/to/@electric-sql/pglite/dist/index.js node scripts/verify-manual-card-payments.cjs`. It replays the Neon schema against a disposable PostgreSQL instance and simulates Stripe account, payment and refund operations.

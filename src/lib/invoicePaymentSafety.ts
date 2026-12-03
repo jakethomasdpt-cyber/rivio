@@ -43,7 +43,7 @@ async function requireInactiveIntent(stripe: Stripe, intent: Stripe.PaymentInten
 }
 
 /** Include historical sessions: replacing the stored latest ID does not invalidate old URLs. */
-export async function expireInvoiceCheckoutSessions(stripe: Stripe, invoice: Record<string, any>) {
+export async function expireInvoiceCheckoutSessions(stripe: Stripe, invoice: Record<string, any>, settledManualIntents = new Set<string>()) {
   const sessions = new Map<string, Stripe.Checkout.Session>();
   const created = Math.floor(new Date(invoice.created_at).getTime() / 1000);
   if (!Number.isFinite(created)) throw new InvoicePaymentConflict('Invoice creation time is unavailable.');
@@ -67,12 +67,41 @@ export async function expireInvoiceCheckoutSessions(stripe: Stripe, invoice: Rec
     }
   }
   for await (const intent of stripe.paymentIntents.list({ created: { gte: created }, limit: 100 })) {
-    if (intent.metadata?.invoice_id === invoice.id) await requireInactiveIntent(stripe, intent);
+    if (intent.metadata?.invoice_id === invoice.id && !settledManualIntents.has(intent.id)) await requireInactiveIntent(stripe, intent);
   }
-  if (invoice.stripe_payment_intent_id) {
+  if (invoice.stripe_payment_intent_id && !settledManualIntents.has(invoice.stripe_payment_intent_id)) {
     const intent = await stripe.paymentIntents.retrieve(invoice.stripe_payment_intent_id);
     await requireInactiveIntent(stripe, intent);
   }
+}
+
+/** Previous manual installments have already been settled locally. Every hosted session must still be retired. */
+export async function retireHostedCheckoutForManualCharge(stripe: Stripe, invoice: Record<string, any>, settledManualIntents = new Set<string>()) {
+  await expireInvoiceCheckoutSessions(stripe, invoice, settledManualIntents);
+}
+
+async function assertCollectibleBalance(client: PoolClient, invoice: Record<string, any>) {
+  if (!invoice.veda_organization_id) {
+    assertInvoiceUnpaid(invoice);
+    return assertNoRecordedPayments(client, invoice.id);
+  }
+  const operations = await client.query(
+    `SELECT status,amount_cents,intent_id FROM public.veda_card_operations WHERE invoice_id=$1 AND status IN ('processing','paid')`,
+    [invoice.id]);
+  if (operations.rows.some(op => op.status === 'processing') || invoice.veda_metadata?.paymentSafetyPending) {
+    throw new InvoicePaymentConflict('A payment is being confirmed for this invoice.');
+  }
+  const paidCents = Math.round(Number(invoice.paid_amount || 0) * 100);
+  const settled = operations.rows.filter(op => op.status === 'paid');
+  if (invoice.paid_date || ['paid','refunded'].includes(invoice.status) || paidCents >= Math.round(Number(invoice.total)*100)
+      || paidCents !== settled.reduce((sum, op) => sum + Number(op.amount_cents), 0)) {
+    throw new InvoicePaymentConflict('This invoice balance has changed.');
+  }
+  const other = await client.query(
+    `SELECT id FROM public.payment_attempts WHERE invoice_id=$1 AND status <> 'failed'
+       AND (processor_payment_id IS NULL OR NOT (processor_payment_id=ANY($2::text[]) AND status='succeeded')) LIMIT 1`,
+    [invoice.id, settled.map(op => op.intent_id)]);
+  if (other.rows.length) throw new InvoicePaymentConflict('Another invoice payment is pending or recorded.');
 }
 
 class RecoverablePaymentFailure extends Error {
@@ -96,12 +125,15 @@ export async function stripeCreationWithDeclineRecovery<T>(create: () => Promise
 
 /** Commit a reservation before remote work: ambiguous Stripe failures remain blocked for reconciliation. */
 export async function withInvoicePaymentOperation<T>(pool: Pool, invoiceId: string,
-  work: (client: PoolClient, invoice: Record<string, any>) => Promise<T>) {
+  work: (client: PoolClient, invoice: Record<string, any>) => Promise<T>, allowManualInstallments = false) {
   const operationId = randomUUID();
   await withLockedInvoice(pool, invoiceId, async (client, invoice) => {
-    assertInvoiceUnpaid(invoice);
     if (invoice.status === 'cancelled') throw new InvoicePaymentConflict('Cancelled invoices cannot be paid.');
-    await assertNoRecordedPayments(client, invoiceId);
+    if (allowManualInstallments) await assertCollectibleBalance(client, invoice);
+    else {
+      assertInvoiceUnpaid(invoice);
+      await assertNoRecordedPayments(client, invoiceId);
+    }
     await client.query("UPDATE public.invoices SET veda_metadata = COALESCE(veda_metadata, '{}'::jsonb) || jsonb_build_object('paymentSafetyPending', $2::text) WHERE id=$1", [invoiceId, operationId]);
   });
   try {
@@ -172,19 +204,19 @@ async function reconcileCheckoutSessions(stripe: Stripe, invoice: Record<string,
 }
 
 export async function createCheckoutForLockedInvoice(pool: Pool, stripe: Stripe, invoiceId: string,
-  expected: { userId?: string; portalToken?: string; total: number; wallet?: boolean; hsa?: boolean }, params: Stripe.Checkout.SessionCreateParams,
+  expected: { userId?: string; portalToken?: string; total: number; paidAmount?: number; wallet?: boolean; hsa?: boolean }, params: Stripe.Checkout.SessionCreateParams,
   update: { portalToken?: string; surchargeAmount?: number } = {}) {
   return withInvoicePaymentOperation(pool, invoiceId, async (client, invoice) => {
-    assertInvoiceUnpaid(invoice);
     if (invoice.status === 'cancelled' || (expected.hsa && invoice.accept_credit_card === false)
       || (expected.wallet && invoice.accept_wallet !== true)
       || (expected.userId && invoice.user_id !== expected.userId)
       || (expected.portalToken && invoice.portal_token !== expected.portalToken)
+      || Number(invoice.paid_amount || 0) !== Number(expected.paidAmount || 0)
       || Number(invoice.total) !== Number(expected.total)
       || (invoice.portal_token_expires_at && new Date(invoice.portal_token_expires_at) < new Date())) {
       throw new RecoverablePaymentFailure(new InvoicePaymentConflict('Invoice changed or is no longer payable. Refresh the invoice.'));
     }
-    await assertNoRecordedPayments(client, invoiceId);
+    await assertCollectibleBalance(client, invoice);
     const hash = createHash('sha256').update(JSON.stringify(params)).digest('hex');
     try {
       const useElements = params.ui_mode === 'elements';
@@ -217,7 +249,7 @@ export async function createCheckoutForLockedInvoice(pool: Pool, stripe: Stripe,
       throw error;
     }
     return session;
-  });
+  }, true);
 }
 
 export async function cancellationSafetyInstalled(pool: Pool): Promise<boolean> {

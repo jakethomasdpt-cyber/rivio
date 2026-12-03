@@ -1,7 +1,7 @@
 import { providerName } from '@/lib/integrationBranding';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { createDatabaseClient } from '@/lib/database';
+import { getDatabasePool, createDatabaseClient } from '@/lib/database';
 import {
   createHmacSignature,
   mapStripePaymentMethod,
@@ -85,7 +85,19 @@ export function hostedCustomerUrl(rivioCustomerId: string): string {
   return `${getAppUrl()}/dashboard/clients?customer=${encodeURIComponent(rivioCustomerId)}`;
 }
 
+export async function resolveVedaMerchantTenant(organizationId: string, includeInactive = false) {
+  const { rows } = await getDatabasePool().query(`SELECT m.*, w.business_name FROM public.veda_organization_mappings m
+    JOIN public.workspaces w ON w.id=m.workspace_id AND w.user_id=m.user_id WHERE m.veda_organization_id=$1
+    AND ($2 OR (m.is_active AND m.deleted_at IS NULL)) AND m.merchant_verified_at IS NOT NULL
+    AND (m.stripe_platform_merchant OR m.stripe_account_id IS NOT NULL)`, [organizationId,includeInactive]);
+  if (!rows[0]) return null;
+  return { ...rows[0], providerName: providerName(rows[0].organization_name, rows[0].business_name),
+    merchantAccountId: rows[0].stripe_platform_merchant ? 'platform' : rows[0].stripe_account_id as string };
+}
+
 export async function resolveVedaTenant(vedaOrganizationId: string) {
+  const verified = await resolveVedaMerchantTenant(vedaOrganizationId);
+  if (verified) return verified;
   const dbClient = createDatabaseClient();
   const { data, error } = await dbClient
     .from('veda_organization_mappings')
@@ -186,11 +198,11 @@ export async function emitVedaInvoiceEvent({
 
   const { data: mapping } = await dbClient
     .from('veda_organization_mappings')
-    .select('webhook_base_url')
+    .select('webhook_base_url, merchant_verified_at')
     .eq('veda_organization_id', invoice.veda_organization_id)
     .single();
 
-  const baseUrl = (mapping?.webhook_base_url || process.env.VEDA_WEBHOOK_BASE_URL || '').replace(/\/$/, '');
+  const baseUrl = ((mapping?.merchant_verified_at ? process.env.VEDA_WEBHOOK_BASE_URL : mapping?.webhook_base_url || process.env.VEDA_WEBHOOK_BASE_URL) || '').replace(/\/$/, '');
   if (!baseUrl) return;
 
   const { data: customerLink } = await dbClient
@@ -205,6 +217,9 @@ export async function emitVedaInvoiceEvent({
   const payload = {
     eventId,
     eventType,
+    ...(metadata.operationId ? { operationId: metadata.operationId, merchantAccountId: metadata.merchantAccountId, currency: 'USD',
+      previousProviderPaidCents: metadata.previousProviderPaidCents, cumulativeProviderPaidCents: metadata.cumulativeProviderPaidCents,
+      rivioPaymentId: processorPaymentId, cardBrand: metadata.cardBrand, cardLast4: metadata.cardLast4 } : {}),
     createdAt: new Date().toISOString(),
     vedaOrganizationId: invoice.veda_organization_id,
     vedaPatientId: invoice.veda_patient_id,
@@ -213,8 +228,8 @@ export async function emitVedaInvoiceEvent({
     rivioInvoiceId: invoice.id,
     invoiceNumber: invoice.invoice_number,
     status: invoice.status,
-    amountCents,
-    paidAmountCents,
+    amountCents: metadata.operationId ? metadata.amountCents : amountCents,
+    paidAmountCents: metadata.operationId ? metadata.cumulativeProviderPaidCents : paidAmountCents,
     paymentMethod,
     paymentProcessor,
     processorPaymentId,
@@ -278,6 +293,7 @@ export async function emitVedaInvoiceEvent({
     if (!response.ok) {
       console.error('[veda webhook] delivery failed', { eventId, invoiceId, status: response.status });
     }
+    return response.ok;
   } catch (err) {
     await dbClient
       .from('webhook_deliveries')
@@ -288,6 +304,7 @@ export async function emitVedaInvoiceEvent({
       })
       .eq('id', delivery?.id);
     console.error('[veda webhook] delivery exception', { eventId, invoiceId, err });
+    return false;
   }
 }
 
@@ -308,11 +325,11 @@ export async function emitVedaCustomerEvent({
   const dbClient = createDatabaseClient();
   const { data: mapping } = await dbClient
     .from('veda_organization_mappings')
-    .select('webhook_base_url')
+    .select('webhook_base_url, merchant_verified_at')
     .eq('veda_organization_id', vedaOrganizationId)
     .single();
 
-  const baseUrl = (mapping?.webhook_base_url || process.env.VEDA_WEBHOOK_BASE_URL || '').replace(/\/$/, '');
+  const baseUrl = ((mapping?.merchant_verified_at ? process.env.VEDA_WEBHOOK_BASE_URL : mapping?.webhook_base_url || process.env.VEDA_WEBHOOK_BASE_URL) || '').replace(/\/$/, '');
   if (!baseUrl) return;
 
   const eventId = crypto.randomUUID();
