@@ -24,12 +24,11 @@ export interface RefundRequest {
   idempotencyKey: string;
 }
 
-export function parseRefundRequest(body: unknown, key: string | null): RefundRequest {
+export type RefundLookup = Pick<RefundRequest, 'vedaOrganizationId' | 'vedaPatientId' | 'vedaInvoiceId' | 'rivioInvoiceId'> & { processorPaymentId?: string };
+
+export function parseRefundLookup(body: unknown): RefundLookup {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RefundRequestError('Invalid refund request.', 400);
   const input = body as Record<string, unknown>;
-  if (!key || !/^[\x21-\x7e]{1,200}$/.test(key) || input.idempotencyKey !== key) {
-    throw new RefundRequestError('A matching signed idempotency key is required.', 400);
-  }
   function id(field: string) {
     const value = input[field];
     if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > 200) {
@@ -38,17 +37,27 @@ export function parseRefundRequest(body: unknown, key: string | null): RefundReq
     return value;
   }
   const rivioInvoiceId = id('rivioInvoiceId');
-  const processorPaymentId = id('processorPaymentId');
+  const processorPaymentId = input.processorPaymentId === undefined || input.processorPaymentId === null ? undefined : id('processorPaymentId');
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(rivioInvoiceId) ||
-      !/^(pi|cs)_[A-Za-z0-9_]+$/.test(processorPaymentId)) {
+      (processorPaymentId !== undefined && !/^(pi|cs)_[A-Za-z0-9_]+$/.test(processorPaymentId))) {
     throw new RefundRequestError('Invalid original invoice or Stripe payment ID.', 400);
   }
+  return { vedaOrganizationId: id('vedaOrganizationId'), vedaPatientId: id('vedaPatientId'),
+    vedaInvoiceId: id('vedaInvoiceId'), rivioInvoiceId, processorPaymentId };
+}
+
+export function parseRefundRequest(body: unknown, key: string | null): RefundRequest {
+  const identity = parseRefundLookup(body);
+  const input = body as Record<string, unknown>;
+  if (!key || !/^[\x21-\x7e]{1,200}$/.test(key) || input.idempotencyKey !== key) {
+    throw new RefundRequestError('A matching signed idempotency key is required.', 400);
+  }
+  if (!identity.processorPaymentId) throw new RefundRequestError('Original Stripe payment ID is required.', 400);
   const amountCents = input.amountCents;
   if (typeof amountCents !== 'number' || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
     throw new RefundRequestError('amountCents must be a positive integer.', 400);
   }
-  return { vedaOrganizationId: id('vedaOrganizationId'), vedaPatientId: id('vedaPatientId'),
-    vedaInvoiceId: id('vedaInvoiceId'), rivioInvoiceId, processorPaymentId, amountCents, idempotencyKey: key };
+  return { ...identity, processorPaymentId: identity.processorPaymentId, amountCents, idempotencyKey: key };
 }
 
 function rejected(message: string) {
@@ -59,25 +68,30 @@ function stripeId(value: string | { id: string } | null) {
   return typeof value === 'string' ? value : value?.id;
 }
 
-async function refundOriginalCharge(stripe: Stripe, request: RefundRequest, operationId: string, previousRefundId?: string) {
-  let intentId = request.processorPaymentId;
+export async function verifiedCardCharge(stripe: Stripe, rivioInvoiceId: string, processorPaymentId: string) {
+  let intentId = processorPaymentId;
   if (intentId.startsWith('cs_')) {
     const session = await stripe.checkout.sessions.retrieve(intentId);
     const sessionIntent = stripeId(session.payment_intent);
     if (!sessionIntent || session.payment_status !== 'paid' ||
-        (session.metadata?.invoice_id && session.metadata.invoice_id !== request.rivioInvoiceId)) {
+        (session.metadata?.invoice_id && session.metadata.invoice_id !== rivioInvoiceId)) {
       throw rejected('The original checkout does not identify a paid invoice.');
     }
     intentId = sessionIntent;
   }
   const intent = await stripe.paymentIntents.retrieve(intentId, { expand: ['latest_charge'] });
   const charge = intent.latest_charge;
-  if (intent.status !== 'succeeded' || (intent.metadata.invoice_id && intent.metadata.invoice_id !== request.rivioInvoiceId) ||
+  if (intent.status !== 'succeeded' || (intent.metadata.invoice_id && intent.metadata.invoice_id !== rivioInvoiceId) ||
       !charge || typeof charge === 'string' || stripeId(charge.payment_intent) !== intentId ||
       !charge.paid || !charge.captured || charge.currency !== 'usd' || charge.payment_method_details?.type !== 'card') {
     throw rejected('The original payment is not a settled USD card charge for this invoice.');
   }
 
+  return { intent, charge };
+}
+
+async function refundOriginalCharge(stripe: Stripe, request: RefundRequest, operationId: string, previousRefundId?: string) {
+  const { charge } = await verifiedCardCharge(stripe, request.rivioInvoiceId, request.processorPaymentId);
   // A lost local commit can outlive Stripe's idempotency window. The opaque operation ID
   // on the refund remains available on the original charge after that window expires.
   let refund: Stripe.Refund | undefined;
